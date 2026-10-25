@@ -328,3 +328,38 @@ func TestDownloadWithChecksumValidation(t *testing.T) {
 		t.Fatalf("Expected error for mismatched checksum, got nil")
 	}
 }
+
+func TestSeriesCLIFlags(t *testing.T) {
+	// Range flag
+	r, found := cli.ParseRangeFlag("--range", "1-20")
+	if !found || r != "1-20" {
+		t.Errorf("expected 1-20, got %s, found=%v", r, found)
+	}
+	r2, found2 := cli.ParseRangeFlag("-r=50+")
+	if !found2 || r2 != "50+" {
+		t.Errorf("expected 50+, got %s, found=%v", r2, found2)
+	}
+
+	// Latest flag
+	latest, found := cli.ParseLatestFlag("--latest", "5")
+	if !found || latest != 5 {
+		t.Errorf("expected latest 5, got %d, found=%v", latest, found)
+	}
+
+	// Reverse flag
+	if !cli.HasReverseFlag("--reverse") {
+		t.Errorf("expected HasReverseFlag to be true")
+	}
+	if cli.HasReverseFlag("--concurrency", "10") {
+		t.Errorf("expected HasReverseFlag to be false")
+	}
+
+	// Include-locked flag
+	if !cli.HasIncludeLockedFlag("--include-locked") {
+		t.Errorf("expected HasIncludeLockedFlag to be true")
+	}
+	if cli.HasIncludeLockedFlag("-f") {
+		t.Errorf("expected HasIncludeLockedFlag to be false")
+	}
+}
+

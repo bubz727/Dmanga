@@ -49,10 +49,9 @@ func HasNoUpdateCheckFlag(items ...string) bool {
 	return false
 }
 
-// scanIntFlag looks for a flag in any of the given forms ("-x N", "-x=N", "--name N", "--name=N") across the
+// scanStringFlag looks for a flag in any of the given forms ("-x VAL", "-x=VAL", "--name VAL", "--name=VAL") across the
 // arguments (each item may hold several space-separated tokens, like prompt input).
-// It returns the raw value text (empty when missing) and whether the flag was present.
-func scanIntFlag(items []string, short, long string) (val string, found bool) {
+func scanStringFlag(items []string, short, long string) (val string, found bool) {
 	var tokens []string
 	for _, item := range items {
 		tokens = append(tokens, strings.Fields(item)...)
@@ -70,6 +69,13 @@ func scanIntFlag(items []string, short, long string) (val string, found bool) {
 		}
 	}
 	return "", false
+}
+
+// scanIntFlag looks for a flag in any of the given forms ("-x N", "-x=N", "--name N", "--name=N") across the
+// arguments (each item may hold several space-separated tokens, like prompt input).
+// It returns the raw value text (empty when missing) and whether the flag was present.
+func scanIntFlag(items []string, short, long string) (val string, found bool) {
+	return scanStringFlag(items, short, long)
 }
 
 // ParseConcurrencyFlag looks for -c N, -c=N, --concurrency N or --concurrency=N across the given arguments.
@@ -160,3 +166,48 @@ func HasForceFlag(items ...string) bool {
 	}
 	return false
 }
+
+// ParseRangeFlag looks for -r VAL, -r=VAL, --range VAL, or --range=VAL across the given arguments.
+func ParseRangeFlag(items ...string) (r string, found bool) {
+	return scanStringFlag(items, "r", "range")
+}
+
+// ParseLatestFlag looks for --latest N or --latest=N across the given arguments.
+// found reports whether the flag was present; n is 0 when missing or not a positive integer.
+func ParseLatestFlag(items ...string) (n int, found bool) {
+	val, found := scanIntFlag(items, "", "latest")
+	if !found {
+		return 0, false
+	}
+	if parsed, err := strconv.Atoi(val); err == nil && parsed > 0 {
+		return parsed, true
+	}
+	return 0, true
+}
+
+// HasReverseFlag checks if --reverse is present in arguments
+func HasReverseFlag(items ...string) bool {
+	for _, item := range items {
+		for _, tok := range strings.Fields(item) {
+			lower := strings.ToLower(strings.TrimSpace(tok))
+			if lower == "--reverse" || lower == "-reverse" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HasIncludeLockedFlag checks if --include-locked is present in arguments
+func HasIncludeLockedFlag(items ...string) bool {
+	for _, item := range items {
+		for _, tok := range strings.Fields(item) {
+			lower := strings.ToLower(strings.TrimSpace(tok))
+			if lower == "--include-locked" || lower == "-include-locked" {
+				return true
+			}
+		}
+	}
+	return false
+}
+

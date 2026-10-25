@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dmanga/internal/core"
 	"dmanga/internal/downloader"
 	"dmanga/internal/fetcher"
+	"dmanga/internal/utils"
 )
 
 // Run executes the CLI command workflow based on provided args
@@ -88,6 +90,10 @@ func Run(args []string) {
 	force := HasForceFlag(args...)
 	concurrencyVal, concurrencyFound := ParseConcurrencyFlag(args...)
 	prefetchVal, prefetchFound := ParsePrefetchFlag(args...)
+	rangeVal, _ := ParseRangeFlag(args...)
+	latestVal, _ := ParseLatestFlag(args...)
+	reverse := HasReverseFlag(args...)
+	includeLocked := HasIncludeLockedFlag(args...)
 	updateCh := StartPassiveUpdateCheck(noCheck)
 
 	rawInput := ""
@@ -116,6 +122,18 @@ func Run(args []string) {
 			if !prefetchFound {
 				prefetchVal, prefetchFound = ParsePrefetchFlag(promptInput)
 			}
+			if r, found := ParseRangeFlag(promptInput); found {
+				rangeVal = r
+			}
+			if l, found := ParseLatestFlag(promptInput); found {
+				latestVal = l
+			}
+			if HasReverseFlag(promptInput) {
+				reverse = true
+			}
+			if HasIncludeLockedFlag(promptInput) {
+				includeLocked = true
+			}
 			urls = ParseInputURLs(promptInput)
 		}
 	}
@@ -135,6 +153,22 @@ func Run(args []string) {
 		fmt.Printf("[!] %s\n", prefetchWarn)
 	}
 
+	// Series URL detection (when a single URL is provided and its parser supports SeriesParser)
+	if len(urls) == 1 {
+		target0 := resolveTarget(urls[0])
+		if target0.Err == nil && target0.Parser != nil {
+			if sp, ok := target0.Parser.(core.SeriesParser); ok && sp.IsSeriesURL(urls[0]) {
+				handleSeries(urls[0], sp, targetDir, concurrency, prefetch, force, reverse, includeLocked, rangeVal, latestVal)
+				select {
+				case info := <-updateCh:
+					PrintUpdateBanner(info)
+				default:
+				}
+				return
+			}
+		}
+	}
+
 	isMulti := len(urls) > 1
 	createFolder := isMulti || hasFolderFlag
 	if isMulti {
@@ -143,6 +177,99 @@ func Run(args []string) {
 		fmt.Printf("[+] Subfolder Mode Enabled (-f)\n\n")
 	}
 
+	downloadChapters(urls, nil, targetDir, createFolder, concurrency, prefetch, force)
+
+	// Display update banner if passive check completed before exit
+	select {
+	case info := <-updateCh:
+		PrintUpdateBanner(info)
+	default:
+	}
+}
+
+// handleSeries manages the complete workflow for downloading an entire series
+func handleSeries(
+	seriesURL string,
+	sp core.SeriesParser,
+	targetDir string,
+	concurrency, prefetch int,
+	force, reverse, includeLocked bool,
+	rangeVal string,
+	latestVal int,
+) {
+	fmt.Printf("[+] Series URL Detected: %s\n", seriesURL)
+	fmt.Println("[*] Fetching series information & chapter list...")
+	series, err := sp.GetSeries(seriesURL)
+	if err != nil {
+		fmt.Printf("[!] Failed to fetch series: %v\n", err)
+		return
+	}
+
+	totalChaps := len(series.Chapters)
+	if totalChaps == 0 {
+		fmt.Println("[!] No chapters found for this series.")
+		return
+	}
+
+	lockedCount := 0
+	for _, ch := range series.Chapters {
+		if ch.IsLocked {
+			lockedCount++
+		}
+	}
+	freeCount := totalChaps - lockedCount
+
+	fmt.Printf("[+] Series Title: %s\n", series.Title)
+	fmt.Printf("[+] Total Chapters: %d (%d free, %d locked)\n", totalChaps, freeCount, lockedCount)
+
+	filterOpts := core.FilterOptions{
+		Range:         rangeVal,
+		Latest:        latestVal,
+		Reverse:       reverse,
+		IncludeLocked: includeLocked,
+	}
+	filteredChapters := core.FilterChapters(series.Chapters, filterOpts)
+
+	if !includeLocked && lockedCount > 0 {
+		fmt.Printf("[*] Skipping %d locked chapters (use --include-locked to download anyway)\n", lockedCount)
+	}
+
+	if len(filteredChapters) == 0 {
+		fmt.Println("[!] No chapters match the specified filter/criteria.")
+		return
+	}
+
+	fmt.Printf("[*] Preparing download for %d chapters...\n\n", len(filteredChapters))
+
+	seriesFolderName := utils.SanitizeFolderName(series.Title)
+	if seriesFolderName == "" {
+		seriesFolderName = "Series"
+	}
+	seriesDir := filepath.Join(targetDir, seriesFolderName)
+	if err := os.MkdirAll(seriesDir, 0755); err != nil {
+		fmt.Printf("[!] Failed to create series folder '%s': %v\n", seriesDir, err)
+		return
+	}
+
+	chapterURLs := make([]string, len(filteredChapters))
+	for i, ch := range filteredChapters {
+		chapterURLs[i] = ch.URL
+	}
+
+	// For a series, chapters are always saved in dedicated subfolders inside the series folder
+	downloadChapters(chapterURLs, filteredChapters, seriesDir, true, concurrency, prefetch, force)
+}
+
+// downloadChapters executes the prefetch and download loop for a slice of chapter URLs
+func downloadChapters(
+	urls []string,
+	chapterMeta []core.ChapterItem,
+	baseDir string,
+	createFolder bool,
+	concurrency, prefetch int,
+	force bool,
+) {
+	isMulti := len(urls) > 1
 	usedFolders := make(map[string]int)
 
 	targets := make([]ChapterTarget, len(urls))
@@ -196,27 +323,37 @@ func Run(args []string) {
 			continue
 		}
 
-		if chap.Title != "" {
-			fmt.Printf("[+] Chapter: %s\n", chap.Title)
+		title := chap.Title
+		if title == "" && idx < len(chapterMeta) {
+			title = chapterMeta[idx].Title
+		}
+		if title != "" {
+			fmt.Printf("[+] Chapter: %s\n", title)
 		}
 
 		// Determine destination folder
-		saveDir := targetDir
+		saveDir := baseDir
 		if createFolder {
-			folderName := chap.Title
+			folderName := title
 			if folderName == "" {
 				folderName = fmt.Sprintf("Ch %d", idx+1)
 			}
-
-			// Prevent duplicate folder collisions
-			if count, exists := usedFolders[strings.ToLower(folderName)]; exists {
-				usedFolders[strings.ToLower(folderName)] = count + 1
-				folderName = fmt.Sprintf("%s (%d)", folderName, count+1)
-			} else {
-				usedFolders[strings.ToLower(folderName)] = 1
+			if idx < len(chapterMeta) && chapterMeta[idx].IsLocked {
+				folderName = fmt.Sprintf("[LOCKED] %s", folderName)
 			}
 
-			saveDir = filepath.Join(targetDir, folderName)
+			folderName = utils.SanitizeFolderName(folderName)
+
+			// Prevent duplicate folder collisions
+			key := strings.ToLower(folderName)
+			if count, exists := usedFolders[key]; exists {
+				usedFolders[key] = count + 1
+				folderName = fmt.Sprintf("%s (%d)", folderName, count+1)
+			} else {
+				usedFolders[key] = 1
+			}
+
+			saveDir = filepath.Join(baseDir, folderName)
 			if err := os.MkdirAll(saveDir, 0755); err != nil {
 				fmt.Printf("[!] Failed to create folder '%s': %v\n\n", saveDir, err)
 				continue
@@ -237,12 +374,5 @@ func Run(args []string) {
 	if isMulti {
 		fmt.Println()
 		fmt.Println("Downloads Finished.")
-	}
-
-	// Display update banner if passive check completed before exit
-	select {
-	case info := <-updateCh:
-		PrintUpdateBanner(info)
-	default:
 	}
 }

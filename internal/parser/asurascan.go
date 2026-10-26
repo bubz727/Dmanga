@@ -1,11 +1,10 @@
 package parser
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 
 	"dmanga/internal/core"
@@ -17,9 +16,6 @@ import (
 var (
 	// Regex astro props : "url": [0, "https://..."]
 	asuraAstroRegex = regexp.MustCompile(`"url":\s*\[0,\s*"([^"]+)"\]`)
-
-	// Regex Next.js streaming chunks: self.__next_f.push([1,"..."])
-	asuraNextChunkRegex = regexp.MustCompile(`self\.__next_f\.push\(\s*(\[[^)]*\])\s*\)`)
 )
 
 type AsuraScans struct{}
@@ -38,16 +34,120 @@ func (a *AsuraScans) Domains() []string {
 	}
 }
 
+// IsSeriesURL checks whether the URL points to an Asura Scans series/comic page
+func (a *AsuraScans) IsSeriesURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(parsed.Path)
+	return (strings.Contains(path, "/comics/") || strings.Contains(path, "/series/")) && !strings.Contains(path, "/chapter/")
+}
+
+// GetSeries fetches the series title and all chapter entries from Asura Scans
+func (a *AsuraScans) GetSeries(seriesURL string) (*core.Series, error) {
+	parsedURL, err := url.Parse(seriesURL)
+	if err != nil {
+		return nil, err
+	}
+	host := parsedURL.Host
+	if host == "" {
+		host = "asurascans.com"
+	}
+
+	doc, _, err := fetcher.FetchHTML(seriesURL, map[string]string{
+		"Referer": fmt.Sprintf("https://%s/", host),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 1. Extract series title from article h1, or h1, or title
+	title := strings.TrimSpace(doc.Find("article h1, h1").First().Text())
+	if title == "" {
+		title = strings.TrimSpace(doc.Find("title").First().Text())
+		if idx := strings.Index(title, "|"); idx != -1 {
+			title = strings.TrimSpace(title[:idx])
+		}
+	}
+
+	// 2. Extract chapters
+	var chapters []core.ChapterItem
+	seen := make(map[string]bool)
+
+	doc.Find("div.divide-y a[href*='/chapter/'], a.group[href*='/chapter/']").Each(func(i int, s *goquery.Selection) {
+		chURL, exists := s.Attr("href")
+		if !exists || strings.TrimSpace(chURL) == "" {
+			return
+		}
+		chURL = strings.TrimSpace(chURL)
+		if !strings.HasPrefix(chURL, "http") {
+			chURL = fmt.Sprintf("https://%s%s", host, chURL)
+		}
+		if seen[chURL] {
+			return
+		}
+		seen[chURL] = true
+
+		titleEl := s.Find("span.font-medium, span").First()
+		label := strings.TrimSpace(titleEl.Text())
+
+		// Skip header/navigation quick-jump buttons like "First Chapter", "Last Chapter"
+		if strings.EqualFold(label, "First Chapter") || strings.EqualFold(label, "Last Chapter") {
+			return
+		}
+
+		numStr := utils.ExtractChapterNumber(label)
+		numVal := -1.0
+		if numStr != "" {
+			if v, err := strconv.ParseFloat(numStr, 64); err == nil {
+				numVal = v
+			}
+		}
+
+		chTitle := utils.NormalizeChapterTitle(label)
+		if chTitle == "" && numVal >= 0 {
+			chTitle = fmt.Sprintf("Ch %v", numVal)
+		}
+
+		// Detect locked / Early Access chapter markers based on Asura's actual DOM structure & 6h window
+		itemText := s.Text()
+		dateText := strings.ToLower(strings.TrimSpace(s.Find("span.text-sm.text-white\\/40, span.text-sm").First().Text()))
+		isRecentEarlyAccess := dateText == "just now" ||
+			strings.Contains(dateText, "sec") ||
+			strings.Contains(dateText, "min") ||
+			strings.HasPrefix(dateText, "1 hour") ||
+			strings.HasPrefix(dateText, "2 hour") ||
+			strings.HasPrefix(dateText, "3 hour") ||
+			strings.HasPrefix(dateText, "4 hour") ||
+			strings.HasPrefix(dateText, "5 hour")
+
+		isLocked := strings.Contains(itemText, "Early Access") ||
+			strings.Contains(itemText, "Unlocks in") ||
+			s.Find("path[d*='M5 9V7a5']").Length() > 0 ||
+			isRecentEarlyAccess
+
+		chapters = append(chapters, core.ChapterItem{
+			Number:   numVal,
+			Title:    chTitle,
+			URL:      chURL,
+			IsLocked: isLocked,
+		})
+	})
+
+	return &core.Series{
+		Title:    title,
+		URL:      seriesURL,
+		Chapters: chapters,
+	}, nil
+}
+
 // ExtractAsuraChapterTitle extracts the chapter title from the Asura Scans HTML document
 func ExtractAsuraChapterTitle(doc *goquery.Document) string {
-	rawTitle := ""
-	if doc != nil {
-		doc.Find("div.font-semibold.truncate").Each(func(i int, s *goquery.Selection) {
-			if rawTitle == "" {
-				rawTitle = strings.TrimSpace(strings.Join(strings.Fields(s.Text()), " "))
-			}
-		})
+	if doc == nil {
+		return ""
 	}
+	rawTitle := strings.TrimSpace(strings.Join(strings.Fields(doc.Find("div.font-semibold.truncate").First().Text()), " "))
 	return utils.NormalizeChapterTitle(rawTitle)
 }
 
@@ -59,7 +159,7 @@ func (a *AsuraScans) GetChapter(chapterURL string) (*core.Chapter, error) {
 	}
 	baseHost := parsedURL.Host
 
-	doc, rawHTML, err := fetcher.FetchHTML(chapterURL, map[string]string{
+	doc, _, err := fetcher.FetchHTML(chapterURL, map[string]string{
 		"Referer": fmt.Sprintf("https://%s/", baseHost),
 	})
 	if err != nil {
@@ -68,15 +168,22 @@ func (a *AsuraScans) GetChapter(chapterURL string) (*core.Chapter, error) {
 
 	chapterTitle := ExtractAsuraChapterTitle(doc)
 
-	// 1. APPROACH 1: Astro Island Component Props
-	var astroUrls []string
-	seen := make(map[string]bool)
+	// Extract page URLs directly from the Astro Island ChapterReader component
+	island := doc.Find("astro-island[component-url*='ChapterReader']").First()
+	if props, exists := island.Attr("props"); exists && props != "" {
+		cleanProps := strings.ReplaceAll(props, "&quot;", "\"")
 
-	doc.Find("astro-island[component-url*='ChapterReader']").Each(func(i int, s *goquery.Selection) {
-		props, exists := s.Attr("props")
-		if exists && props != "" {
-			cleanProps := strings.ReplaceAll(props, "&quot;", "\"")
-			matches := asuraAstroRegex.FindAllStringSubmatch(cleanProps, -1)
+		// Check if chapter is locked or premium (e.g. "isLocked":[0,true] or "isPremium":[0,true])
+		if strings.Contains(cleanProps, `"isLocked":[0,true]`) ||
+			strings.Contains(cleanProps, `"isPremium":[0,true]`) ||
+			strings.Contains(doc.Find("title").Text(), "Premium") {
+			return nil, fmt.Errorf("chapter is locked / premium (Early Access)")
+		}
+
+		matches := asuraAstroRegex.FindAllStringSubmatch(cleanProps, -1)
+		if len(matches) > 0 {
+			var astroUrls []string
+			seen := make(map[string]bool)
 			for _, m := range matches {
 				if len(m) > 1 {
 					cleanURL := utils.CleanImageURL(m[1], baseHost)
@@ -86,114 +193,16 @@ func (a *AsuraScans) GetChapter(chapterURL string) (*core.Chapter, error) {
 					}
 				}
 			}
-		}
-	})
-
-	if len(astroUrls) > 0 {
-		return &core.Chapter{
-			Title:  chapterTitle,
-			Images: astroUrls,
-		}, nil
-	}
-
-	// 2. APPROACH 2: Next.js Streaming Chunks
-	nextMatches := asuraNextChunkRegex.FindAllStringSubmatch(rawHTML, -1)
-	if len(nextMatches) > 0 {
-		var combinedSB strings.Builder
-		for _, m := range nextMatches {
-			if len(m) > 1 {
-				var arr []interface{}
-				if err := json.Unmarshal([]byte(m[1]), &arr); err == nil {
-					for _, item := range arr {
-						if str, ok := item.(string); ok {
-							combinedSB.WriteString(str)
-						}
-					}
-				}
-			}
-		}
-
-		fullStr := combinedSB.String()
-		lines := strings.Split(fullStr, "\n")
-
-		type PageItem struct {
-			Order int
-			URL   string
-		}
-		var pages []PageItem
-
-		for _, line := range lines {
-			idx := strings.Index(line, ":")
-			if idx == -1 {
-				continue
-			}
-			jsonPart := strings.TrimSpace(line[idx+1:])
-			var obj map[string]interface{}
-			if err := json.Unmarshal([]byte(jsonPart), &obj); err == nil {
-				orderVal, hasOrder := obj["order"]
-				urlVal, hasURL := obj["url"]
-				if hasOrder && hasURL {
-					if uStr, ok := urlVal.(string); ok && uStr != "" {
-						orderInt := 0
-						if oFloat, ok := orderVal.(float64); ok {
-							orderInt = int(oFloat)
-						}
-						pages = append(pages, PageItem{Order: orderInt, URL: utils.CleanImageURL(uStr, baseHost)})
-					}
-				}
-			}
-		}
-
-		if len(pages) > 0 {
-			sort.Slice(pages, func(i, j int) bool {
-				return pages[i].Order < pages[j].Order
-			})
-			var sortedUrls []string
-			for _, p := range pages {
-				if !seen[p.URL] {
-					seen[p.URL] = true
-					sortedUrls = append(sortedUrls, p.URL)
-				}
-			}
-			if len(sortedUrls) > 0 {
+			if len(astroUrls) > 0 {
 				return &core.Chapter{
 					Title:  chapterTitle,
-					Images: sortedUrls,
+					Images: astroUrls,
 				}, nil
 			}
 		}
 	}
 
-	// 3. APPROACH 3: Fallback directly to DOM <img>
-	var fallbackImages []string
-	doc.Find("div.w-full.mx-auto.center img, div#readerarea img, div.reading-content img, article img").Each(func(i int, s *goquery.Selection) {
-		imgURL := ""
-		for _, attr := range []string{"data-src", "src"} {
-			if val, exists := s.Attr(attr); exists && strings.TrimSpace(val) != "" {
-				imgURL = val
-				break
-			}
-		}
-
-		imgURL = utils.CleanImageURL(imgURL, baseHost)
-		if imgURL != "" && !seen[imgURL] {
-			lower := strings.ToLower(imgURL)
-			if !strings.Contains(lower, "logo") && !strings.Contains(lower, "banner") {
-				seen[imgURL] = true
-				fallbackImages = append(fallbackImages, imgURL)
-			}
-		}
-	})
-
-	images, err := core.EnsureImages(fallbackImages)
-	if err != nil {
-		return nil, err
-	}
-
-	return &core.Chapter{
-		Title:  chapterTitle,
-		Images: images,
-	}, nil
+	return nil, core.ErrNoImagesFound
 }
 
 // GetImages implements core.Parser for backward compatibility

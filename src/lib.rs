@@ -6,4 +6,5 @@ pub mod error;
 pub mod model;
 pub mod provider;
 pub mod repo;
+pub mod tui;
 pub mod utils;

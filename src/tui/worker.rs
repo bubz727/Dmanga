@@ -1,0 +1,306 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+
+use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::downloader::{DownloadConfig, Downloader};
+use crate::model::{Chapter, Manga, SourceInfo};
+use crate::provider::ExtensionProvider;
+use crate::repo::ExtensionStore;
+use crate::tui::state::{BgEvent, BrowseMode, JobStatus};
+
+/// Spawns non-blocking background `tokio` tasks for TUI actions and reports results over `tx`.
+pub struct TuiWorker {
+    store: Arc<ExtensionStore>,
+    provider: Arc<KeiyoushiJvmProvider>,
+    downloader: Arc<Downloader>,
+    tx: mpsc::UnboundedSender<BgEvent>,
+}
+
+impl TuiWorker {
+    pub fn new(
+        store: Arc<ExtensionStore>,
+        provider: Arc<KeiyoushiJvmProvider>,
+        downloader: Arc<Downloader>,
+        tx: mpsc::UnboundedSender<BgEvent>,
+    ) -> Self {
+        Self {
+            store,
+            provider,
+            downloader,
+            tx,
+        }
+    }
+
+    pub fn load_initial_catalog(&self, force_sync: bool) {
+        let store = Arc::clone(&self.store);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let catalog_res = if force_sync {
+                match store.sync().await {
+                    Ok(_) => store.load_catalog().await,
+                    Err(e) => Err(e),
+                }
+            } else {
+                store.load_or_sync_catalog().await
+            };
+            match catalog_res {
+                Ok(index) => {
+                    let installed = store
+                        .load_installed()
+                        .await
+                        .map(|r| r.extensions.into_values().collect())
+                        .unwrap_or_default();
+                    let _ = tx.send(BgEvent::CatalogLoaded {
+                        extensions: index.extension_list.extensions,
+                        installed,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn install_extension(&self, pkg: String) {
+        let store = Arc::clone(&self.store);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(BgEvent::Status(format!("Installing {pkg}...")));
+            match store.install(&pkg).await {
+                Ok(ext) => {
+                    let _ = tx.send(BgEvent::Status(format!(
+                        "Installed {} v{}.",
+                        ext.name, ext.version_name
+                    )));
+                    if let Ok(reg) = store.load_installed().await {
+                        let _ = tx.send(BgEvent::InstalledRefreshed(
+                            reg.extensions.into_values().collect(),
+                        ));
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn update_extensions(&self, pkg: Option<String>) {
+        let store = Arc::clone(&self.store);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let label = pkg.as_deref().unwrap_or("all extensions");
+            let _ = tx.send(BgEvent::Status(format!("Updating {label}...")));
+            match store.update(pkg.as_deref()).await {
+                Ok(report) => {
+                    let _ = tx.send(BgEvent::Status(format!(
+                        "Updated {} extension(s), {} already up-to-date.",
+                        report.updated.len(),
+                        report.up_to_date
+                    )));
+                    if let Ok(index) = store.load_catalog().await {
+                        let installed = store
+                            .load_installed()
+                            .await
+                            .map(|r| r.extensions.into_values().collect())
+                            .unwrap_or_default();
+                        let _ = tx.send(BgEvent::CatalogLoaded {
+                            extensions: index.extension_list.extensions,
+                            installed,
+                        });
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn remove_extension(&self, pkg: String) {
+        let store = Arc::clone(&self.store);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            match store.remove(&pkg).await {
+                Ok(removed) => {
+                    let _ = tx.send(BgEvent::Status(format!("Removed {}.", removed.name)));
+                    if let Ok(reg) = store.load_installed().await {
+                        let _ = tx.send(BgEvent::InstalledRefreshed(
+                            reg.extensions.into_values().collect(),
+                        ));
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn load_and_browse_popular(&self, pkg: String, jar_path: PathBuf) {
+        let provider = Arc::clone(&self.provider);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(BgEvent::Status(format!("Loading extension {pkg}...")));
+            match provider.load_extension(&pkg, &jar_path).await {
+                Ok(sources) => {
+                    let chosen = sources
+                        .iter()
+                        .find(|s| s.lang.eq_ignore_ascii_case("en"))
+                        .or_else(|| sources.first())
+                        .cloned();
+                    let _ = tx.send(BgEvent::SourcesLoaded { pkg, sources });
+
+                    if let Some(src) = chosen {
+                        match provider.popular(&src.id, 1).await {
+                            Ok(page) => {
+                                let _ = tx.send(BgEvent::BrowseResults {
+                                    mode: BrowseMode::Popular,
+                                    page: 1,
+                                    mangas: page.mangas,
+                                    has_next_page: page.has_next_page,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx.send(BgEvent::Error(e.to_string()));
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn fetch_browse_page(
+        &self,
+        source_id: String,
+        mode: BrowseMode,
+        query: String,
+        page: u32,
+    ) {
+        let provider = Arc::clone(&self.provider);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(BgEvent::Status(format!("Fetching page {page}...")));
+            let res = match mode {
+                BrowseMode::Popular => provider.popular(&source_id, page).await,
+                BrowseMode::Latest => provider.latest(&source_id, page).await,
+                BrowseMode::Search => provider.search(&source_id, &query, page).await,
+            };
+            match res {
+                Ok(mp) => {
+                    let _ = tx.send(BgEvent::BrowseResults {
+                        mode,
+                        page,
+                        mangas: mp.mangas,
+                        has_next_page: mp.has_next_page,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn fetch_manga_detail(&self, source: SourceInfo, manga: Manga) {
+        let provider = Arc::clone(&self.provider);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(BgEvent::Status(format!(
+                "Loading details & chapters for '{}'...",
+                manga.title
+            )));
+            let details = match provider.manga_details(&source.id, &manga.url).await {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                    return;
+                }
+            };
+            let chapters = match provider.chapters(&source.id, &manga.url).await {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                    return;
+                }
+            };
+            let _ = tx.send(BgEvent::MangaDetailLoaded {
+                source,
+                manga: Box::new(details),
+                chapters,
+            });
+        });
+    }
+
+    pub fn enqueue_download(
+        &self,
+        job_id: u64,
+        source_id: String,
+        chapter: Chapter,
+        chapter_dir: PathBuf,
+    ) {
+        let provider = Arc::clone(&self.provider);
+        let downloader = Arc::clone(&self.downloader);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(BgEvent::JobStatus {
+                job_id,
+                status: JobStatus::FetchingPages,
+            });
+
+            let pages = match provider.pages(&source_id, &chapter).await {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.send(BgEvent::JobStatus {
+                        job_id,
+                        status: JobStatus::Failed(e.to_string()),
+                    });
+                    return;
+                }
+            };
+
+            let progress_tx = tx.clone();
+            let config = DownloadConfig::default();
+            match downloader
+                .download_chapter(
+                    provider,
+                    &source_id,
+                    &pages,
+                    &chapter_dir,
+                    &config,
+                    move |done, total, _status| {
+                        let _ = progress_tx.send(BgEvent::JobProgress {
+                            job_id,
+                            done,
+                            total,
+                        });
+                    },
+                )
+                .await
+            {
+                Ok(stats) => {
+                    let _ = tx.send(BgEvent::JobCompleted {
+                        job_id,
+                        downloaded: stats.downloaded,
+                        skipped: stats.skipped,
+                        failed: stats.failed,
+                        total: stats.total,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::JobStatus {
+                        job_id,
+                        status: JobStatus::Failed(e.to_string()),
+                    });
+                }
+            }
+        });
+    }
+}

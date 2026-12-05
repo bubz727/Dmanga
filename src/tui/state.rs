@@ -1,0 +1,425 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use crate::model::{Chapter, Manga, SourceInfo};
+use crate::repo::catalog::ExtensionEntry;
+use crate::repo::registry::InstalledExtension;
+
+/// Top-level navigation tabs in the interactive TUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Browse,
+    Extensions,
+    Downloads,
+}
+
+/// Active focus pane inside the Browse tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowsePane {
+    Sources,
+    Results,
+}
+
+/// Listing mode for the Browse results pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowseMode {
+    Popular,
+    Latest,
+    Search,
+}
+
+/// Modal input focus so typing characters does not trigger global navigation keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    Normal,
+    SearchManga,
+    FilterExtensions,
+    ChapterRange,
+}
+
+/// Filter mode for the Extensions tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtFilterMode {
+    All,
+    Installed,
+    Updates,
+}
+
+impl ExtFilterMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Installed,
+            Self::Installed => Self::Updates,
+            Self::Updates => Self::All,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Installed => "Installed",
+            Self::Updates => "Updates",
+        }
+    }
+}
+
+/// Status of a single chapter download job in the Downloads tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobStatus {
+    Queued,
+    FetchingPages,
+    Downloading,
+    Done,
+    Failed(String),
+}
+
+/// Live state for a queued/active/completed chapter download.
+#[derive(Debug, Clone)]
+pub struct DownloadJob {
+    pub id: u64,
+    pub manga_title: String,
+    pub chapter_name: String,
+    pub done_pages: usize,
+    pub total_pages: usize,
+    pub skipped_pages: usize,
+    pub failed_pages: usize,
+    pub status: JobStatus,
+    pub output_dir: PathBuf,
+}
+
+/// Sub-screen state when viewing a manga's metadata and chapter list.
+#[derive(Debug, Clone)]
+pub struct DetailView {
+    pub source: SourceInfo,
+    pub manga: Manga,
+    pub chapters: Vec<Chapter>,
+    pub selected_chapter_idx: usize,
+    pub checked_indices: BTreeSet<usize>,
+    pub synopsis_scroll: u16,
+}
+
+/// Events delivered from background `tokio` tasks to the TUI render/event loop.
+#[derive(Debug)]
+pub enum BgEvent {
+    Status(String),
+    Error(String),
+    CatalogLoaded {
+        extensions: Vec<ExtensionEntry>,
+        installed: Vec<InstalledExtension>,
+    },
+    InstalledRefreshed(Vec<InstalledExtension>),
+    SourcesLoaded {
+        pkg: String,
+        sources: Vec<SourceInfo>,
+    },
+    BrowseResults {
+        mode: BrowseMode,
+        page: u32,
+        mangas: Vec<Manga>,
+        has_next_page: bool,
+    },
+    MangaDetailLoaded {
+        source: SourceInfo,
+        manga: Box<Manga>,
+        chapters: Vec<Chapter>,
+    },
+    JobStatus {
+        job_id: u64,
+        status: JobStatus,
+    },
+    JobProgress {
+        job_id: u64,
+        done: usize,
+        total: usize,
+    },
+    JobCompleted {
+        job_id: u64,
+        downloaded: usize,
+        skipped: usize,
+        failed: usize,
+        total: usize,
+    },
+}
+
+/// Root state container for the Dmanga interactive TUI.
+pub struct AppState {
+    pub tab: ActiveTab,
+    pub input_mode: InputMode,
+    pub status_line: String,
+    pub busy: bool,
+
+    // Browse tab state
+    pub browse_pane: BrowsePane,
+    pub browse_mode: BrowseMode,
+    pub installed: Vec<InstalledExtension>,
+    pub selected_installed_idx: usize,
+    pub active_source: Option<SourceInfo>,
+    pub active_pkg: Option<String>,
+    pub search_input: String,
+    pub browse_page: u32,
+    pub browse_has_next: bool,
+    pub browse_results: Vec<Manga>,
+    pub selected_result_idx: usize,
+    pub detail: Option<DetailView>,
+    pub range_input: String,
+
+    // Extensions tab state
+    pub catalog: Vec<ExtensionEntry>,
+    pub ext_filter_input: String,
+    pub ext_filter_mode: ExtFilterMode,
+    pub ext_lang_idx: usize,
+    pub selected_ext_idx: usize,
+
+    // Downloads tab state
+    pub jobs: Vec<DownloadJob>,
+    pub selected_job_idx: usize,
+    pub next_job_id: u64,
+    pub output_root: PathBuf,
+}
+
+pub const LANG_FILTERS: &[&str] = &["all", "en", "ja", "id"];
+
+impl AppState {
+    pub fn new(output_root: PathBuf) -> Self {
+        Self {
+            tab: ActiveTab::Browse,
+            input_mode: InputMode::Normal,
+            status_line: "Loading extension catalog...".to_string(),
+            busy: true,
+
+            browse_pane: BrowsePane::Sources,
+            browse_mode: BrowseMode::Popular,
+            installed: Vec::new(),
+            selected_installed_idx: 0,
+            active_source: None,
+            active_pkg: None,
+            search_input: String::new(),
+            browse_page: 1,
+            browse_has_next: false,
+            browse_results: Vec::new(),
+            selected_result_idx: 0,
+            detail: None,
+            range_input: String::new(),
+
+            catalog: Vec::new(),
+            ext_filter_input: String::new(),
+            ext_filter_mode: ExtFilterMode::All,
+            ext_lang_idx: 0,
+            selected_ext_idx: 0,
+
+            jobs: Vec::new(),
+            selected_job_idx: 0,
+            next_job_id: 1,
+            output_root,
+        }
+    }
+
+    pub fn active_lang_filter(&self) -> &'static str {
+        LANG_FILTERS[self.ext_lang_idx % LANG_FILTERS.len()]
+    }
+
+    pub fn active_job_count(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|j| {
+                matches!(
+                    j.status,
+                    JobStatus::Queued | JobStatus::FetchingPages | JobStatus::Downloading
+                )
+            })
+            .count()
+    }
+
+    pub fn find_installed(&self, pkg: &str) -> Option<&InstalledExtension> {
+        self.installed.iter().find(|e| e.package_name == pkg)
+    }
+
+    /// Returns filtered extension catalog rows matching current language, status, and search query.
+    pub fn filtered_extensions(&self) -> Vec<&ExtensionEntry> {
+        let q = self.ext_filter_input.trim().to_ascii_lowercase();
+        let lang = self.active_lang_filter();
+
+        self.catalog
+            .iter()
+            .filter(|ext| {
+                if lang != "all"
+                    && !ext
+                        .sources
+                        .iter()
+                        .any(|s| s.language.eq_ignore_ascii_case(lang))
+                {
+                    return false;
+                }
+                match self.ext_filter_mode {
+                    ExtFilterMode::All => {}
+                    ExtFilterMode::Installed => {
+                        if self.find_installed(&ext.package_name).is_none() {
+                            return false;
+                        }
+                    }
+                    ExtFilterMode::Updates => {
+                        let Some(inst) = self.find_installed(&ext.package_name) else {
+                            return false;
+                        };
+                        if ext.version_code_num() <= inst.version_code {
+                            return false;
+                        }
+                    }
+                }
+                if !q.is_empty() {
+                    let in_name = ext.name.to_ascii_lowercase().contains(&q);
+                    let in_pkg = ext.package_name.to_ascii_lowercase().contains(&q);
+                    if !in_name && !in_pkg {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect()
+    }
+
+    pub fn apply_event(&mut self, event: BgEvent) {
+        match event {
+            BgEvent::Status(msg) => {
+                self.status_line = msg;
+            }
+            BgEvent::Error(err) => {
+                self.busy = false;
+                self.status_line = format!("Error: {err}");
+            }
+            BgEvent::CatalogLoaded {
+                extensions,
+                installed,
+            } => {
+                self.busy = false;
+                self.catalog = extensions;
+                self.installed = installed;
+                self.clamp_selections();
+                self.status_line = format!(
+                    "Ready: {} catalog extensions, {} installed. Press '?' or see footer shortcuts.",
+                    self.catalog.len(),
+                    self.installed.len()
+                );
+            }
+            BgEvent::InstalledRefreshed(installed) => {
+                self.busy = false;
+                self.installed = installed;
+                self.clamp_selections();
+            }
+            BgEvent::SourcesLoaded { pkg, sources } => {
+                self.busy = false;
+                let chosen = sources
+                    .iter()
+                    .find(|s| s.lang.eq_ignore_ascii_case("en"))
+                    .or_else(|| sources.first())
+                    .cloned();
+                self.active_pkg = Some(pkg);
+                if let Some(src) = chosen {
+                    self.status_line = format!(
+                        "Loaded {} ({}). Loading popular manga...",
+                        src.name, src.lang
+                    );
+                    self.active_source = Some(src);
+                } else {
+                    self.status_line = "Extension returned zero sources.".to_string();
+                }
+            }
+            BgEvent::BrowseResults {
+                mode,
+                page,
+                mangas,
+                has_next_page,
+            } => {
+                self.busy = false;
+                self.browse_mode = mode;
+                self.browse_page = page;
+                self.browse_has_next = has_next_page;
+                self.browse_results = mangas;
+                self.selected_result_idx = 0;
+                self.browse_pane = BrowsePane::Results;
+                self.status_line = format!(
+                    "Loaded {} manga (page {}, hasNext={}).",
+                    self.browse_results.len(),
+                    page,
+                    has_next_page
+                );
+            }
+            BgEvent::MangaDetailLoaded {
+                source,
+                manga,
+                chapters,
+            } => {
+                self.busy = false;
+                let manga = *manga;
+                self.status_line = format!(
+                    "Loaded '{}' ({} chapters). Space: select, r: range, d: download, Esc: back.",
+                    manga.title,
+                    chapters.len()
+                );
+                self.detail = Some(DetailView {
+                    source,
+                    manga,
+                    chapters,
+                    selected_chapter_idx: 0,
+                    checked_indices: BTreeSet::new(),
+                    synopsis_scroll: 0,
+                });
+            }
+            BgEvent::JobStatus { job_id, status } => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                    job.status = status;
+                }
+            }
+            BgEvent::JobProgress {
+                job_id,
+                done,
+                total,
+            } => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                    job.done_pages = done;
+                    job.total_pages = total;
+                    job.status = JobStatus::Downloading;
+                }
+            }
+            BgEvent::JobCompleted {
+                job_id,
+                downloaded,
+                skipped,
+                failed,
+                total,
+            } => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                    job.done_pages = downloaded + skipped;
+                    job.total_pages = total;
+                    job.skipped_pages = skipped;
+                    job.failed_pages = failed;
+                    job.status = if failed > 0 && downloaded == 0 && skipped == 0 {
+                        JobStatus::Failed(format!("{failed}/{total} pages failed"))
+                    } else {
+                        JobStatus::Done
+                    };
+                }
+            }
+        }
+    }
+
+    pub fn clamp_selections(&mut self) {
+        if !self.installed.is_empty() {
+            self.selected_installed_idx =
+                self.selected_installed_idx.min(self.installed.len() - 1);
+        } else {
+            self.selected_installed_idx = 0;
+        }
+        let ext_len = self.filtered_extensions().len();
+        if ext_len > 0 {
+            self.selected_ext_idx = self.selected_ext_idx.min(ext_len - 1);
+        } else {
+            self.selected_ext_idx = 0;
+        }
+        if !self.jobs.is_empty() {
+            self.selected_job_idx = self.selected_job_idx.min(self.jobs.len() - 1);
+        } else {
+            self.selected_job_idx = 0;
+        }
+    }
+}

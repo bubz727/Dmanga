@@ -22,8 +22,12 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub runner_jar: Option<PathBuf>,
 
+    /// Default output directory used by the interactive TUI.
+    #[arg(short = 'o', long, default_value = "downloads")]
+    pub output: PathBuf,
+
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -175,13 +179,14 @@ pub async fn run() -> Result<()> {
     let store = ExtensionStore::new(paths)?;
 
     match cli.command {
-        Command::Ext { action } => ext::handle(&store, action).await,
-        Command::Browse {
+        None => crate::tui::run(store, cli.runner_jar.as_deref(), cli.output).await,
+        Some(Command::Ext { action }) => ext::handle(&store, action).await,
+        Some(Command::Browse {
             extension,
             latest,
             lang,
             page,
-        } => {
+        }) => {
             manga::handle_browse(
                 &store,
                 cli.runner_jar.as_deref(),
@@ -192,12 +197,12 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Command::Search {
+        Some(Command::Search {
             query,
             extension,
             lang,
             page,
-        } => {
+        }) => {
             manga::handle_search(
                 &store,
                 cli.runner_jar.as_deref(),
@@ -208,10 +213,10 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Command::Info { url, lang } => {
+        Some(Command::Info { url, lang }) => {
             manga::handle_info(&store, cli.runner_jar.as_deref(), &url, lang.as_deref()).await
         }
-        Command::Download {
+        Some(Command::Download {
             url,
             range,
             latest,
@@ -220,7 +225,7 @@ pub async fn run() -> Result<()> {
             lang,
             force,
             via_provider,
-        } => {
+        }) => {
             manga::handle_download(
                 &store,
                 cli.runner_jar.as_deref(),
@@ -235,7 +240,7 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Command::Auth { url } => manga::handle_auth(&store, &url).await,
-        Command::Doctor => doctor::handle(&store, cli.runner_jar.as_deref()).await,
+        Some(Command::Auth { url }) => manga::handle_auth(&store, &url).await,
+        Some(Command::Doctor) => doctor::handle(&store, cli.runner_jar.as_deref()).await,
     }
 }

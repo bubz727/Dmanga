@@ -38,6 +38,29 @@ pub fn discover_chromium_browser() -> Option<PathBuf> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        let app_suffixes = [
+            "Brave Browser.app/Contents/MacOS/Brave Browser",
+            "Google Chrome.app/Contents/MacOS/Google Chrome",
+            "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "Chromium.app/Contents/MacOS/Chromium",
+            "Vivaldi.app/Contents/MacOS/Vivaldi",
+        ];
+        for suffix in app_suffixes {
+            let sys_path = PathBuf::from("/Applications").join(suffix);
+            if sys_path.is_file() {
+                return Some(sys_path);
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                let user_path = PathBuf::from(home).join("Applications").join(suffix);
+                if user_path.is_file() {
+                    return Some(user_path);
+                }
+            }
+        }
+    }
+
     #[cfg(not(windows))]
     {
         for name in [
@@ -48,6 +71,7 @@ pub fn discover_chromium_browser() -> Option<PathBuf> {
             "chromium",
             "chromium-browser",
             "microsoft-edge",
+            "vivaldi",
         ] {
             if let Ok(out) = std::process::Command::new("which").arg(name).output()
                 && out.status.success()

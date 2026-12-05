@@ -342,7 +342,16 @@ mod tests {
                 has_next_page: false,
             })
         }
-        async fn search(&self, _source_id: &str, _query: &str, _page: u32) -> Result<MangasPage> {
+        async fn filters(&self, _source_id: &str) -> Result<Vec<crate::model::FilterItem>> {
+            Ok(Vec::new())
+        }
+        async fn search(
+            &self,
+            _source_id: &str,
+            _query: &str,
+            _page: u32,
+            _filters: &[crate::model::FilterItem],
+        ) -> Result<MangasPage> {
             Ok(MangasPage {
                 mangas: vec![],
                 has_next_page: false,

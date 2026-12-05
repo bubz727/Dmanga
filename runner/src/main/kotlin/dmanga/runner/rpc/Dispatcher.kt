@@ -4,17 +4,23 @@ import dmanga.runner.loader.ExtensionManager
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
-import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -51,6 +57,7 @@ class Dispatcher(
                 "ext.unload" -> handleExtUnload(request.params)
                 "source.popular" -> handlePopular(request.params)
                 "source.latest" -> handleLatest(request.params)
+                "source.filters" -> handleFilters(request.params)
                 "source.search" -> handleSearch(request.params)
                 "source.mangaDetails" -> handleMangaDetails(request.params)
                 "source.chapters" -> handleChapters(request.params)
@@ -119,11 +126,22 @@ class Dispatcher(
         )
     }
 
+    private fun handleFilters(params: JsonObject): JsonElement {
+        val source = extensions.getSource(params.requireSourceId())
+        val filters = source.getFilterList().map { it.toFilterJson() }
+        return JsonObject(mapOf("filters" to JsonArray(filters)))
+    }
+
     private suspend fun handleSearch(params: JsonObject): JsonElement {
         val source = extensions.getSource(params.requireSourceId())
         val page = params.optionalInt("page", 1)
         val query = params.requireString("query")
-        val res = source.getSearchManga(page, query, FilterList())
+        val filterList = source.getFilterList()
+        val rawFilters = params["filters"] as? JsonArray
+        if (rawFilters != null && rawFilters.isNotEmpty()) {
+            applyFilterUpdates(filterList.list, rawFilters)
+        }
+        val res = source.getSearchManga(page, query, filterList)
         return json.encodeToJsonElement(
             MangasPageDto(res.mangas.map { it.toDto() }, res.hasNextPage),
         )
@@ -309,4 +327,104 @@ class Dispatcher(
 
     private fun JsonObject.optionalJsonObject(key: String): JsonObject =
         runCatching { this[key]?.jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+
+    private fun Filter<*>.toFilterJson(): JsonObject = when (this) {
+        is Filter.Header -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("header"),
+                "name" to JsonPrimitive(name),
+            ),
+        )
+        is Filter.Separator -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("separator"),
+                "name" to JsonPrimitive(name),
+            ),
+        )
+        is Filter.Text -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("text"),
+                "name" to JsonPrimitive(name),
+                "state" to JsonPrimitive(state),
+            ),
+        )
+        is Filter.CheckBox -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("checkBox"),
+                "name" to JsonPrimitive(name),
+                "state" to JsonPrimitive(state),
+            ),
+        )
+        is Filter.TriState -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("triState"),
+                "name" to JsonPrimitive(name),
+                "state" to JsonPrimitive(state),
+            ),
+        )
+        is Filter.Select<*> -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("select"),
+                "name" to JsonPrimitive(name),
+                "values" to JsonArray(values.map { JsonPrimitive(it.toString()) }),
+                "state" to JsonPrimitive(state),
+            ),
+        )
+        is Filter.Sort -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("sort"),
+                "name" to JsonPrimitive(name),
+                "values" to JsonArray(values.map { JsonPrimitive(it) }),
+                "index" to (state?.index?.let(::JsonPrimitive) ?: JsonNull),
+                "ascending" to JsonPrimitive(state?.ascending ?: false),
+            ),
+        )
+        is Filter.Group<*> -> JsonObject(
+            mapOf(
+                "type" to JsonPrimitive("group"),
+                "name" to JsonPrimitive(name),
+                "items" to JsonArray(
+                    state.filterIsInstance<Filter<*>>().map { it.toFilterJson() },
+                ),
+            ),
+        )
+    }
+
+    private fun applyFilterUpdates(targets: List<Filter<*>>, updates: JsonArray) {
+        val count = minOf(targets.size, updates.size)
+        for (i in 0 until count) {
+            val obj = runCatching { updates[i].jsonObject }.getOrNull() ?: continue
+            when (val target = targets[i]) {
+                is Filter.Text -> {
+                    obj["state"]?.jsonPrimitive?.contentOrNull?.let { target.state = it }
+                }
+                is Filter.CheckBox -> {
+                    obj["state"]?.jsonPrimitive?.booleanOrNull?.let { target.state = it }
+                }
+                is Filter.TriState -> {
+                    obj["state"]?.jsonPrimitive?.intOrNull?.let {
+                        target.state = it.coerceIn(Filter.TriState.STATE_IGNORE, Filter.TriState.STATE_EXCLUDE)
+                    }
+                }
+                is Filter.Select<*> -> {
+                    val maxIdx = (target.values.size - 1).coerceAtLeast(0)
+                    obj["state"]?.jsonPrimitive?.intOrNull?.let {
+                        target.state = it.coerceIn(0, maxIdx)
+                    }
+                }
+                is Filter.Sort -> {
+                    val maxIdx = (target.values.size - 1).coerceAtLeast(0)
+                    val idx = obj["index"]?.jsonPrimitive?.intOrNull
+                    val asc = obj["ascending"]?.jsonPrimitive?.booleanOrNull ?: false
+                    target.state = idx?.let { Filter.Sort.Selection(it.coerceIn(0, maxIdx), asc) }
+                }
+                is Filter.Group<*> -> {
+                    val childUpdates = runCatching { obj["items"]?.jsonArray }.getOrNull() ?: continue
+                    val children = target.state.filterIsInstance<Filter<*>>()
+                    applyFilterUpdates(children, childUpdates)
+                }
+                is Filter.Header, is Filter.Separator -> {}
+            }
+        }
+    }
 }

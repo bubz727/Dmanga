@@ -99,3 +99,53 @@ pub struct Page {
     #[serde(default)]
     pub requires_provider_fetch: bool,
 }
+
+/// Backend-agnostic source search filter definition and mutable state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum FilterItem {
+    Header {
+        name: String,
+    },
+    Separator {
+        #[serde(default)]
+        name: String,
+    },
+    Text {
+        name: String,
+        #[serde(default)]
+        state: String,
+    },
+    CheckBox {
+        name: String,
+        #[serde(default)]
+        state: bool,
+    },
+    /// Three-state toggle: `0` = ignore, `1` = include, `2` = exclude.
+    TriState {
+        name: String,
+        #[serde(default)]
+        state: u8,
+    },
+    Select {
+        name: String,
+        #[serde(default)]
+        values: Vec<String>,
+        #[serde(default)]
+        state: usize,
+    },
+    Sort {
+        name: String,
+        #[serde(default)]
+        values: Vec<String>,
+        #[serde(default)]
+        index: Option<usize>,
+        #[serde(default)]
+        ascending: bool,
+    },
+    Group {
+        name: String,
+        #[serde(default)]
+        items: Vec<FilterItem>,
+    },
+}

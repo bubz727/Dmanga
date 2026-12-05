@@ -67,7 +67,7 @@ pub async fn handle_search(
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
-    let results = provider.search(&source.id, query, page).await?;
+    let results = provider.search(&source.id, query, page, &[]).await?;
     println!(
         "Search results for '{}' on {} ({}) [page {}, hasNext={}]:",
         query, source.name, source.lang, page, results.has_next_page

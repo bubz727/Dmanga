@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{Chapter, Page, SourceInfo};
+use crate::model::{Chapter, FilterItem, Page, SourceInfo};
 
 /// Outbound JSON-RPC 2.0 request frame sent to the JVM sidecar over NDJSON stdio.
 /// Must stay synchronized with `runner/src/main/kotlin/dmanga/runner/rpc/Protocol.kt`.
@@ -56,6 +56,11 @@ pub struct PingResult {
 #[derive(Debug, Deserialize)]
 pub struct LoadExtResult {
     pub sources: Vec<SourceInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FiltersResult {
+    pub filters: Vec<FilterItem>,
 }
 
 #[derive(Debug, Deserialize)]

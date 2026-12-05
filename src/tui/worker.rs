@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::bridge::provider::KeiyoushiJvmProvider;
 use crate::downloader::{DownloadConfig, Downloader};
-use crate::model::{Chapter, Manga, SourceInfo};
+use crate::model::{Chapter, FilterItem, Manga, SourceInfo};
 use crate::provider::ExtensionProvider;
 use crate::repo::ExtensionStore;
 use crate::tui::state::{BgEvent, BrowseMode, JobStatus};
@@ -168,6 +168,12 @@ impl TuiWorker {
                                 let _ = tx.send(BgEvent::Error(e.to_string()));
                             }
                         }
+                        if let Ok(filters) = provider.filters(&src.id).await {
+                            let _ = tx.send(BgEvent::FiltersLoaded {
+                                source_id: src.id,
+                                filters,
+                            });
+                        }
                     }
                 }
                 Err(e) => {
@@ -177,7 +183,14 @@ impl TuiWorker {
         });
     }
 
-    pub fn fetch_browse_page(&self, source_id: String, mode: BrowseMode, query: String, page: u32) {
+    pub fn fetch_browse_page(
+        &self,
+        source_id: String,
+        mode: BrowseMode,
+        query: String,
+        page: u32,
+        filters: Vec<FilterItem>,
+    ) {
         let provider = Arc::clone(&self.provider);
         let tx = self.tx.clone();
         tokio::spawn(async move {
@@ -185,7 +198,7 @@ impl TuiWorker {
             let res = match mode {
                 BrowseMode::Popular => provider.popular(&source_id, page).await,
                 BrowseMode::Latest => provider.latest(&source_id, page).await,
-                BrowseMode::Search => provider.search(&source_id, &query, page).await,
+                BrowseMode::Search => provider.search(&source_id, &query, page, &filters).await,
             };
             match res {
                 Ok(mp) => {

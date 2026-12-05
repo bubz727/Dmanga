@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::model::{Chapter, Manga, SourceInfo};
+use crate::model::{Chapter, FilterItem, Manga, SourceInfo};
 use crate::repo::catalog::ExtensionEntry;
 use crate::repo::registry::InstalledExtension;
 use crate::tui::theme::{self, THEMES, Theme};
@@ -37,6 +37,8 @@ pub enum InputMode {
     SearchManga,
     FilterExtensions,
     ChapterRange,
+    FilterPopup,
+    FilterText,
 }
 
 /// Filter mode for the Extensions tab.
@@ -114,6 +116,10 @@ pub enum BgEvent {
         pkg: String,
         sources: Vec<SourceInfo>,
     },
+    FiltersLoaded {
+        source_id: String,
+        filters: Vec<FilterItem>,
+    },
     BrowseResults {
         mode: BrowseMode,
         page: u32,
@@ -168,6 +174,10 @@ pub struct AppState {
     pub selected_result_idx: usize,
     pub detail: Option<DetailView>,
     pub range_input: String,
+    pub source_filters: Vec<FilterItem>,
+    pub source_filters_default: Vec<FilterItem>,
+    pub filter_selected_idx: usize,
+    pub expanded_filter_groups: BTreeSet<usize>,
 
     // Extensions tab state
     pub catalog: Vec<ExtensionEntry>,
@@ -208,6 +218,10 @@ impl AppState {
             selected_result_idx: 0,
             detail: None,
             range_input: String::new(),
+            source_filters: Vec::new(),
+            source_filters_default: Vec::new(),
+            filter_selected_idx: 0,
+            expanded_filter_groups: BTreeSet::new(),
 
             catalog: Vec::new(),
             ext_filter_input: String::new(),
@@ -238,6 +252,11 @@ impl AppState {
 
     pub fn active_lang_filter(&self) -> &'static str {
         LANG_FILTERS[self.ext_lang_idx % LANG_FILTERS.len()]
+    }
+
+    /// True when the active source has filters modified from their default state.
+    pub fn has_active_filters(&self) -> bool {
+        !self.source_filters.is_empty() && self.source_filters != self.source_filters_default
     }
 
     pub fn active_job_count(&self) -> usize {
@@ -342,8 +361,20 @@ impl AppState {
                         src.name, src.lang
                     );
                     self.active_source = Some(src);
+                    self.source_filters.clear();
+                    self.source_filters_default.clear();
+                    self.filter_selected_idx = 0;
+                    self.expanded_filter_groups.clear();
                 } else {
                     self.status_line = "Extension returned zero sources.".to_string();
+                }
+            }
+            BgEvent::FiltersLoaded { source_id, filters } => {
+                if self.active_source.as_ref().map(|s| s.id.as_str()) == Some(source_id.as_str()) {
+                    self.source_filters_default = filters.clone();
+                    self.source_filters = filters;
+                    self.filter_selected_idx = 0;
+                    self.expanded_filter_groups.clear();
                 }
             }
             BgEvent::BrowseResults {

@@ -4,9 +4,11 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::bridge::JvmSidecar;
-use crate::bridge::protocol::{ChaptersResult, FetchImageResult, LoadExtResult, PagesResult};
+use crate::bridge::protocol::{
+    ChaptersResult, FetchImageResult, FiltersResult, LoadExtResult, PagesResult,
+};
 use crate::error::Result;
-use crate::model::{Chapter, Manga, MangasPage, Page, SourceInfo};
+use crate::model::{Chapter, FilterItem, Manga, MangasPage, Page, SourceInfo};
 use crate::provider::ExtensionProvider;
 
 /// Keiyoushi extension backend implemented over [JvmSidecar].
@@ -62,17 +64,37 @@ impl ExtensionProvider for KeiyoushiJvmProvider {
             .await
     }
 
-    async fn search(&self, source_id: &str, query: &str, page: u32) -> Result<MangasPage> {
-        self.sidecar
+    async fn filters(&self, source_id: &str) -> Result<Vec<FilterItem>> {
+        let res: FiltersResult = self
+            .sidecar
             .call(
-                "source.search",
+                "source.filters",
                 json!({
                     "sourceId": source_id,
-                    "query": query,
-                    "page": page,
                 }),
             )
-            .await
+            .await?;
+        Ok(res.filters)
+    }
+
+    async fn search(
+        &self,
+        source_id: &str,
+        query: &str,
+        page: u32,
+        filters: &[FilterItem],
+    ) -> Result<MangasPage> {
+        let mut params = json!({
+            "sourceId": source_id,
+            "query": query,
+            "page": page,
+        });
+        if !filters.is_empty()
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("filters".to_string(), json!(filters));
+        }
+        self.sidecar.call("source.search", params).await
     }
 
     async fn manga_details(&self, source_id: &str, manga_url: &str) -> Result<Manga> {

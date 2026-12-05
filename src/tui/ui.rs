@@ -7,7 +7,8 @@ use ratatui::widgets::{
     Row, Table, TableState, Wrap,
 };
 
-use crate::model::MangaStatus;
+use crate::model::{FilterItem, MangaStatus};
+use crate::tui::filters::{flatten_filters, get_filter};
 use crate::tui::state::{
     ActiveTab, AppState, BrowseMode, BrowsePane, DetailView, DownloadJob, InputMode, JobStatus,
 };
@@ -356,8 +357,15 @@ fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) 
         mode_pills(BrowseMode::Popular, "Popular"),
         mode_pills(BrowseMode::Latest, "Latest"),
         mode_pills(BrowseMode::Search, "Search"),
-        Span::styled(format!("  {src_label}  page {}", app.browse_page), t.dim()),
     ];
+    if app.has_active_filters() {
+        title_spans.push(Span::raw(" "));
+        title_spans.push(chip(t, "filtered", t.accent_alt));
+    }
+    title_spans.push(Span::styled(
+        format!("  {src_label}  page {}", app.browse_page),
+        t.dim(),
+    ));
     if app.browse_has_next {
         title_spans.push(Span::styled("  n: next ", Style::default().fg(t.accent)));
     } else {
@@ -411,7 +419,161 @@ fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) 
 
     if app.browse_pane == BrowsePane::Sources {
         render_source_picker(frame, app, t, area);
+    } else if matches!(
+        app.input_mode,
+        InputMode::FilterPopup | InputMode::FilterText
+    ) {
+        render_filter_popup(frame, app, t, area);
     }
+}
+
+fn render_filter_popup(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+    let popup = centered_rect(area, 68, 76);
+    frame.render_widget(Clear, popup);
+
+    let src_name = app
+        .active_source
+        .as_ref()
+        .map(|s| s.name.as_str())
+        .unwrap_or("Source");
+    let editing_text = app.input_mode == InputMode::FilterText;
+    let title = Line::from(vec![
+        Span::styled(format!(" Filters: {src_name} "), t.heading()),
+        Span::styled(
+            if editing_text {
+                "editing text  Enter: done "
+            } else {
+                "Space: toggle  h/l: change  a: apply  r: reset "
+            },
+            t.dim(),
+        ),
+    ]);
+
+    let rows = flatten_filters(&app.source_filters, &app.expanded_filter_groups);
+    if rows.is_empty() {
+        render_empty(
+            frame,
+            t,
+            popup,
+            title,
+            vec![Line::from(Span::styled(
+                "This source does not expose any filters.",
+                t.dim(),
+            ))],
+        );
+        return;
+    }
+
+    let items: Vec<ListItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(row_idx, row)| {
+            let indent = if row.indent > 0 { "  " } else { "" };
+            let is_editing_row = editing_text && row_idx == app.filter_selected_idx;
+            let line = match get_filter(&app.source_filters, row.path) {
+                Some(FilterItem::Header { name }) => Line::from(vec![
+                    Span::raw(indent),
+                    Span::styled(name.clone(), t.heading()),
+                ]),
+                Some(FilterItem::Separator { .. }) => Line::from(vec![
+                    Span::raw(indent),
+                    Span::styled("\u{2500}".repeat(28), t.dim()),
+                ]),
+                Some(FilterItem::Text { name, state }) => {
+                    let mut spans = vec![
+                        Span::raw(indent),
+                        Span::styled(format!("{name}: "), t.dim()),
+                    ];
+                    if is_editing_row {
+                        spans.push(Span::styled(state.clone(), Style::default().fg(t.accent)));
+                        spans.push(Span::styled("\u{2588}", Style::default().fg(t.accent_alt)));
+                    } else if state.is_empty() {
+                        spans.push(Span::styled("(empty)", t.dim()));
+                    } else {
+                        spans.push(Span::raw(state.clone()));
+                    }
+                    Line::from(spans)
+                }
+                Some(FilterItem::CheckBox { name, state }) => {
+                    let mark = if *state {
+                        Span::styled("[x] ", Style::default().fg(t.success))
+                    } else {
+                        Span::styled("[ ] ", t.dim())
+                    };
+                    Line::from(vec![Span::raw(indent), mark, Span::raw(name.clone())])
+                }
+                Some(FilterItem::TriState { name, state }) => {
+                    let mark = match *state {
+                        1 => Span::styled("[+] ", Style::default().fg(t.success)),
+                        2 => Span::styled("[-] ", Style::default().fg(t.error)),
+                        _ => Span::styled("[ ] ", t.dim()),
+                    };
+                    Line::from(vec![Span::raw(indent), mark, Span::raw(name.clone())])
+                }
+                Some(FilterItem::Select {
+                    name,
+                    values,
+                    state,
+                }) => {
+                    let val = values.get(*state).map(String::as_str).unwrap_or("-");
+                    Line::from(vec![
+                        Span::raw(indent),
+                        Span::styled(format!("{name}: "), t.dim()),
+                        Span::styled(format!("< {val} >"), Style::default().fg(t.accent)),
+                    ])
+                }
+                Some(FilterItem::Sort {
+                    name,
+                    values,
+                    index,
+                    ascending,
+                }) => {
+                    let val = index
+                        .and_then(|i| values.get(i))
+                        .map(String::as_str)
+                        .unwrap_or("Default");
+                    let arrow = if index.is_none() {
+                        ""
+                    } else if *ascending {
+                        " \u{25b2}"
+                    } else {
+                        " \u{25bc}"
+                    };
+                    Line::from(vec![
+                        Span::raw(indent),
+                        Span::styled(format!("{name}: "), t.dim()),
+                        Span::styled(
+                            format!("< {val}{arrow} >"),
+                            Style::default().fg(t.accent_alt),
+                        ),
+                    ])
+                }
+                Some(FilterItem::Group { name, items }) => {
+                    let caret = if row.expanded {
+                        "\u{25be} "
+                    } else {
+                        "\u{25b8} "
+                    };
+                    Line::from(vec![
+                        Span::raw(indent),
+                        Span::styled(caret, Style::default().fg(t.accent)),
+                        Span::styled(name.clone(), t.base()),
+                        Span::styled(format!("  ({})", items.len()), t.dim()),
+                    ])
+                }
+                None => Line::from(""),
+            };
+            ListItem::new(line)
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(panel(t, title, true))
+        .highlight_style(t.selected())
+        .highlight_symbol(SELECT_SYMBOL);
+    let selected = app.filter_selected_idx.min(rows.len() - 1);
+    let mut state = ListState::default().with_selected(Some(selected));
+    frame.render_stateful_widget(list, popup, &mut state);
 }
 
 /// Returns a rectangle centered in `area` covering the given percentages of its size.
@@ -858,6 +1020,19 @@ fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rec
 
 /// Key hints shown as chips in the footer: `(key, description)`.
 fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
+    if app.input_mode == InputMode::FilterPopup {
+        return &[
+            ("j/k", "move"),
+            ("Space", "toggle"),
+            ("h/l", "change"),
+            ("a", "apply"),
+            ("r", "reset"),
+            ("Esc", "close"),
+        ];
+    }
+    if app.input_mode == InputMode::FilterText {
+        return &[("Enter", "done"), ("Esc", "done")];
+    }
     if app.input_mode != InputMode::Normal {
         return &[("Enter", "apply"), ("Esc", "cancel")];
     }
@@ -885,6 +1060,7 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("j/k", "move"),
             ("Enter", "open"),
             ("/", "search"),
+            ("f", "filters"),
             ("p", "popular"),
             ("L", "latest"),
             ("n/b", "page"),

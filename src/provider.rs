@@ -2,7 +2,7 @@ use std::future::Future;
 use std::path::Path;
 
 use crate::error::Result;
-use crate::model::{Chapter, Manga, MangasPage, Page, SourceInfo};
+use crate::model::{Chapter, FilterItem, Manga, MangasPage, Page, SourceInfo};
 
 /// Backend-agnostic contract for manga extension providers.
 ///
@@ -25,11 +25,14 @@ pub trait ExtensionProvider: Send + Sync {
     fn latest(&self, source_id: &str, page: u32)
     -> impl Future<Output = Result<MangasPage>> + Send;
 
+    fn filters(&self, source_id: &str) -> impl Future<Output = Result<Vec<FilterItem>>> + Send;
+
     fn search(
         &self,
         source_id: &str,
         query: &str,
         page: u32,
+        filters: &[FilterItem],
     ) -> impl Future<Output = Result<MangasPage>> + Send;
 
     fn manga_details(

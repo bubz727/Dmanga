@@ -14,6 +14,52 @@ use crate::cli::ui::spinner::Spinner;
 const REPO_API_BASE: &str = "https://api.github.com/repos/bubz727/Dmanga";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Result of a quick non-fatal version check for diagnostics (`dmanga doctor`).
+pub enum VersionCheck {
+    UpToDate { current: &'static str },
+    UpdateAvailable { current: &'static str, latest: String },
+    Unavailable { current: &'static str },
+}
+
+/// Performs a quick (4s timeout) check against GitHub Releases for `dmanga doctor`.
+pub async fn check_version_quick() -> VersionCheck {
+    let Some(current_sv) = SemVer::parse(CURRENT_VERSION) else {
+        return VersionCheck::Unavailable {
+            current: CURRENT_VERSION,
+        };
+    };
+    let Ok(client) = Client::builder()
+        .user_agent(format!("Dmanga/{CURRENT_VERSION}"))
+        .timeout(Duration::from_secs(4))
+        .build()
+    else {
+        return VersionCheck::Unavailable {
+            current: CURRENT_VERSION,
+        };
+    };
+    let include_pre = !current_sv.pre.is_empty();
+    let Ok(release) = fetch_target_release(&client, include_pre).await else {
+        return VersionCheck::Unavailable {
+            current: CURRENT_VERSION,
+        };
+    };
+    let Some(latest_sv) = SemVer::parse(&release.tag_name) else {
+        return VersionCheck::Unavailable {
+            current: CURRENT_VERSION,
+        };
+    };
+    if latest_sv > current_sv {
+        VersionCheck::UpdateAvailable {
+            current: CURRENT_VERSION,
+            latest: release.tag_name,
+        }
+    } else {
+        VersionCheck::UpToDate {
+            current: CURRENT_VERSION,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,

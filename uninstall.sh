@@ -49,8 +49,16 @@ fi
 echo "  Manga downloads   : kept (never deleted by uninstall)"
 
 if [ "$ASSUME_YES" -eq 0 ]; then
-  printf "\nProceed with uninstall? [y/N]: "
-  read -r reply || reply=""
+  if [ -r /dev/tty ]; then
+    printf "\nProceed with uninstall? [y/N]: " > /dev/tty
+    read -r reply < /dev/tty || reply=""
+  elif [ -t 0 ]; then
+    printf "\nProceed with uninstall? [y/N]: "
+    read -r reply || reply=""
+  else
+    echo "Non-interactive shell detected. Re-run with --yes (e.g. curl ... | bash -s -- --yes)." >&2
+    exit 1
+  fi
   case "$reply" in
     y|Y|yes|YES|Yes) ;;
     *)

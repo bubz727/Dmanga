@@ -5,11 +5,30 @@ use tokio::process::Command;
 
 use crate::bridge::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
+use crate::cli::commands::update::{VersionCheck, check_version_quick};
 use crate::cli::ui::spinner::Spinner;
 use crate::repo::ExtensionStore;
 
 /// Runs environment and runtime diagnostics (`dmanga doctor`).
 pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> Result<()> {
+    // 0. Dmanga version & quick update check
+    let ver_spinner = Spinner::start("Checking Dmanga version...");
+    let ver_status = check_version_quick().await;
+    ver_spinner.finish();
+    match ver_status {
+        VersionCheck::UpToDate { current } => {
+            println!("[OK]   Dmanga version : v{current} (up-to-date)");
+        }
+        VersionCheck::UpdateAvailable { current, latest } => {
+            println!(
+                "[WARN] Dmanga version : v{current} (update available: {latest} - run 'dmanga update')"
+            );
+        }
+        VersionCheck::Unavailable { current } => {
+            println!("[OK]   Dmanga version : v{current}");
+        }
+    }
+
     // 1. Data directory check
     match store.paths().ensure_dirs().await {
         Ok(()) => println!("[OK]   Data directory : {}", store.paths().root().display()),

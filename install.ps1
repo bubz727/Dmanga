@@ -17,14 +17,25 @@ $bundleName = "dmanga-windows-$arch"
 $assetName = "$bundleName.zip"
 Write-Host "[*] Detected architecture: $arch ($assetName)" -ForegroundColor Gray
 
-# 2. Query Latest Release from GitHub API
-$apiUrl = "https://api.github.com/repos/bubz727/Dmanga/releases/latest"
+# 2. Query Latest Release from GitHub API (with pre-release fallback)
+$headers = @{ "User-Agent" = "Dmanga-Installer" }
 Write-Host "[*] Fetching latest release information..." -ForegroundColor Gray
 
+$release = $null
 try {
-    $release = Invoke-RestMethod -Uri $apiUrl -Headers @{ "User-Agent" = "Dmanga-Installer" }
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/bubz727/Dmanga/releases/latest" -Headers $headers
 } catch {
-    Write-Error "Failed to fetch latest release from GitHub: $_"
+    try {
+        $allReleases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/bubz727/Dmanga/releases?per_page=10" -Headers $headers)
+        $release = $allReleases | Where-Object { -not $_.draft } | Select-Object -First 1
+    } catch {
+        Write-Error "Failed to fetch release information from GitHub: $_"
+        exit 1
+    }
+}
+
+if (-not $release) {
+    Write-Error "No published Dmanga releases found on GitHub."
     exit 1
 }
 
@@ -97,15 +108,17 @@ try {
 }
 
 # 8. Add to User PATH if not present
-$userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $pathEntries = @()
 if ($userPath) {
-    $pathEntries = $userPath -split ";" | Where-Object { $_.Trim() -ne "" }
+    $pathEntries = @($userPath -split ";" | Where-Object { $_.Trim() -ne "" })
 }
-if ($pathEntries -notcontains $installDir) {
+$targetNorm = $installDir.TrimEnd('\')
+$alreadyPresent = @($pathEntries | Where-Object { $_.Trim().TrimEnd('\') -ieq $targetNorm }).Count -gt 0
+if (-not $alreadyPresent) {
     Write-Host "[*] Adding '$installDir' to your User PATH..." -ForegroundColor Cyan
     $newPath = (($pathEntries + $installDir) -join ";")
-    [System.Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
     $env:Path = "$env:Path;$installDir"
 }
 

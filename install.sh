@@ -31,13 +31,16 @@ BUNDLE_NAME="dmanga-${TARGET_OS}-${TARGET_ARCH}"
 ASSET_NAME="${BUNDLE_NAME}.tar.gz"
 echo "[*] Detected platform: ${TARGET_OS}/${TARGET_ARCH} (${ASSET_NAME})"
 
-# 2. Fetch Latest Release Info
-API_URL="https://api.github.com/repos/bubz727/Dmanga/releases/latest"
+# 2. Fetch Latest Release Info (with pre-release fallback)
 echo "[*] Fetching latest release information..."
-RELEASE_JSON="$(curl -fsSL -H "User-Agent: Dmanga-Installer" "$API_URL" || true)"
+RELEASE_JSON="$(curl -fsSL -H "User-Agent: Dmanga-Installer" "https://api.github.com/repos/bubz727/Dmanga/releases/latest" 2>/dev/null || true)"
 
-if [ -z "$RELEASE_JSON" ]; then
-  echo "Error: Failed to fetch latest release from GitHub." >&2
+if [ -z "$RELEASE_JSON" ] || ! echo "$RELEASE_JSON" | grep -q '"tag_name"'; then
+  RELEASE_JSON="$(curl -fsSL -H "User-Agent: Dmanga-Installer" "https://api.github.com/repos/bubz727/Dmanga/releases?per_page=10" 2>/dev/null || true)"
+fi
+
+if [ -z "$RELEASE_JSON" ] || ! echo "$RELEASE_JSON" | grep -q '"tag_name"'; then
+  echo "Error: Failed to fetch release information from GitHub." >&2
   exit 1
 fi
 
@@ -45,7 +48,7 @@ TAG="$(echo "$RELEASE_JSON" | grep -m 1 '"tag_name":' | sed -E 's/.*"tag_name":\
 echo "[+] Latest version: ${TAG}"
 
 DOWNLOAD_URL="$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*${ASSET_NAME}\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')"
-CHECKSUM_URL="$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*SHA256SUMS\.txt\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')"
+CHECKSUM_URL="$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*(SHA256SUMS|checksums)\.txt\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')"
 
 if [ -z "$DOWNLOAD_URL" ]; then
   echo "Error: Release bundle '${ASSET_NAME}' not found in release ${TAG}." >&2

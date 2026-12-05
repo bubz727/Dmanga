@@ -47,12 +47,16 @@ if (Test-Path $installDir) {
 $targetNorm = $installDir.TrimEnd('\')
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath) {
-    $entries = $userPath -split ";" | Where-Object { $_.Trim() -ne "" }
-    $filtered = $entries | Where-Object { $_.Trim().TrimEnd('\') -ine $targetNorm }
+    $entries = @($userPath -split ";" | Where-Object { $_.Trim() -ne "" })
+    $filtered = @($entries | Where-Object { $_.Trim().TrimEnd('\') -ine $targetNorm })
     if ($filtered.Count -ne $entries.Count) {
         [Environment]::SetEnvironmentVariable("Path", ($filtered -join ";"), "User")
         Write-Host "[OK] Removed '$installDir' from User PATH."
     }
+}
+if ($env:Path) {
+    $sessionEntries = @($env:Path -split ";" | Where-Object { $_.Trim() -ne "" -and $_.Trim().TrimEnd('\') -ine $targetNorm })
+    $env:Path = $sessionEntries -join ";"
 }
 
 # 3. Optionally remove app data (extensions, config, prefs, cookies)

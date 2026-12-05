@@ -1,0 +1,186 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::error::{DmangaError, Result};
+use crate::model::Page;
+use crate::provider::ExtensionProvider;
+use crate::reader::ReaderState;
+use crate::utils::image::detect_image_extension;
+use crate::utils::naming::format_chapter_folder;
+
+const MAX_CACHED_IMAGES: usize = 120;
+const PREFETCH_IMAGE_COUNT: usize = 4;
+
+#[derive(Debug, Clone)]
+pub(super) enum ChapterPagesSource {
+    Remote(Vec<Page>),
+    LocalFiles(Vec<PathBuf>),
+}
+
+impl ChapterPagesSource {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Remote(pages) => pages.len(),
+            Self::LocalFiles(files) => files.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct CachedImage {
+    pub(super) bytes: Arc<Vec<u8>>,
+    pub(super) content_type: &'static str,
+}
+
+pub(super) struct ImageCache {
+    entries: HashMap<(usize, usize), CachedImage>,
+    order: VecDeque<(usize, usize)>,
+}
+
+impl ImageCache {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn get(&self, key: &(usize, usize)) -> Option<CachedImage> {
+        self.entries.get(key).cloned()
+    }
+
+    pub(super) fn insert(&mut self, key: (usize, usize), value: CachedImage) {
+        if let std::collections::hash_map::Entry::Occupied(mut e) = self.entries.entry(key) {
+            e.insert(value);
+            return;
+        }
+        while self.entries.len() >= MAX_CACHED_IMAGES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key);
+        self.entries.insert(key, value);
+    }
+}
+
+pub(super) async fn load_chapter_pages<P: ExtensionProvider>(
+    state: &ReaderState<P>,
+    ch_idx: usize,
+) -> Result<ChapterPagesSource> {
+    if let Some(existing) = state.pages_cache.read().await.get(&ch_idx).cloned() {
+        return Ok(existing);
+    }
+
+    let chapter = state
+        .chapters
+        .get(ch_idx)
+        .ok_or_else(|| DmangaError::Reader("chapter index out of range".to_string()))?;
+
+    // Prefer already-downloaded local chapter folder when present on disk.
+    if let Some(local_root) = state.local_manga_dir.as_ref() {
+        let chapter_dir = local_root.join(format_chapter_folder(chapter));
+        if let Some(files) = scan_local_chapter_images(&chapter_dir).await {
+            let src = ChapterPagesSource::LocalFiles(files);
+            state.pages_cache.write().await.insert(ch_idx, src.clone());
+            return Ok(src);
+        }
+    }
+
+    let pages = state.provider.pages(&state.source_id, chapter).await?;
+    let src = ChapterPagesSource::Remote(pages);
+    state.pages_cache.write().await.insert(ch_idx, src.clone());
+    Ok(src)
+}
+
+pub(super) async fn load_page_image<P: ExtensionProvider>(
+    state: &ReaderState<P>,
+    ch_idx: usize,
+    page_idx: usize,
+) -> Result<CachedImage> {
+    if let Some(hit) = state.image_cache.lock().await.get(&(ch_idx, page_idx)) {
+        return Ok(hit);
+    }
+
+    let source = load_chapter_pages(state, ch_idx).await?;
+    let cached = match source {
+        ChapterPagesSource::LocalFiles(files) => {
+            let file_path = files.get(page_idx).ok_or_else(|| {
+                DmangaError::Reader(format!("page {page_idx} out of range"))
+            })?;
+            let bytes = tokio::fs::read(file_path).await?;
+            let ext = detect_image_extension(&bytes).unwrap_or("jpg");
+            CachedImage {
+                bytes: Arc::new(bytes),
+                content_type: ext_to_mime(ext),
+            }
+        }
+        ChapterPagesSource::Remote(pages) => {
+            let page = pages.get(page_idx).ok_or_else(|| {
+                DmangaError::Reader(format!("page {page_idx} out of range"))
+            })?;
+            let (bytes, ext) = state
+                .downloader
+                .fetch_page_bytes(state.provider.as_ref(), &state.source_id, page)
+                .await?;
+            CachedImage {
+                bytes: Arc::new(bytes),
+                content_type: ext_to_mime(ext),
+            }
+        }
+    };
+
+    state
+        .image_cache
+        .lock()
+        .await
+        .insert((ch_idx, page_idx), cached.clone());
+    Ok(cached)
+}
+
+pub(super) async fn prefetch_chapter<P: ExtensionProvider>(
+    state: Arc<ReaderState<P>>,
+    ch_idx: usize,
+) {
+    let Ok(source) = load_chapter_pages(&state, ch_idx).await else {
+        return;
+    };
+    let count = source.len().min(PREFETCH_IMAGE_COUNT);
+    for page_idx in 0..count {
+        let _ = load_page_image(&state, ch_idx, page_idx).await;
+    }
+}
+
+async fn scan_local_chapter_images(chapter_dir: &Path) -> Option<Vec<PathBuf>> {
+    let mut rd = tokio::fs::read_dir(chapter_dir).await.ok()?;
+    let mut files = Vec::new();
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let path = entry.path();
+        if path.is_file()
+            && let Some(ext) = path.extension().and_then(|e| e.to_str())
+        {
+            let lower = ext.to_ascii_lowercase();
+            if matches!(lower.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif") {
+                files.push(path);
+            }
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    files.sort();
+    Some(files)
+}
+
+fn ext_to_mime(ext: &str) -> &'static str {
+    match ext {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "avif" => "image/avif",
+        _ => "image/jpeg",
+    }
+}

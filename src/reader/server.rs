@@ -1,0 +1,352 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+use crate::provider::ExtensionProvider;
+use crate::reader::ReaderState;
+use crate::reader::pages::{
+    ChapterPagesSource, load_chapter_pages, load_page_image, prefetch_chapter,
+};
+
+const READER_HTML: &str = include_str!("assets/reader.html");
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+const HTTP_READ_TIMEOUT_SECS: u64 = 10;
+
+#[derive(Serialize)]
+struct SessionResponse<'a> {
+    manga_title: &'a str,
+    source_name: &'a str,
+    initial_chapter_idx: usize,
+    chapters: Vec<ChapterSummary<'a>>,
+}
+
+#[derive(Serialize)]
+struct ChapterSummary<'a> {
+    index: usize,
+    name: &'a str,
+    chapter_number: f32,
+    scanlator: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct PagesResponse {
+    chapter_index: usize,
+    chapter_name: String,
+    total_pages: usize,
+    from_local_disk: bool,
+    pages: Vec<PageDescriptor>,
+}
+
+#[derive(Serialize)]
+struct PageDescriptor {
+    index: usize,
+    url: String,
+}
+
+struct ParsedRequest {
+    method: String,
+    path: String,
+    token: Option<String>,
+}
+
+pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
+    mut stream: TcpStream,
+    state: Arc<ReaderState<P>>,
+) -> std::io::Result<()> {
+    let Some(req) = read_http_request(&mut stream).await? else {
+        return Ok(());
+    };
+
+    if req.token.as_deref() != Some(state.token.as_str()) {
+        return write_response(
+            &mut stream,
+            "403 Forbidden",
+            "text/plain; charset=utf-8",
+            b"Forbidden: invalid reader token",
+            None,
+        )
+        .await;
+    }
+
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/") => {
+            write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                READER_HTML.as_bytes(),
+                Some("no-store"),
+            )
+            .await
+        }
+        ("GET", "/api/session") => {
+            let payload = SessionResponse {
+                manga_title: &state.manga.title,
+                source_name: &state.source_name,
+                initial_chapter_idx: state.initial_chapter_idx,
+                chapters: state
+                    .chapters
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ch)| ChapterSummary {
+                        index,
+                        name: &ch.name,
+                        chapter_number: ch.number,
+                        scanlator: ch.scanlator.as_deref(),
+                    })
+                    .collect(),
+            };
+            let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &body,
+                Some("no-store"),
+            )
+            .await
+        }
+        ("GET", path) if path.starts_with("/api/chapter/") => {
+            handle_chapter_get(&mut stream, &state, path).await
+        }
+        ("POST", path) if path.starts_with("/api/chapter/") && path.ends_with("/prefetch") => {
+            if let Some(ch_idx) = parse_chapter_prefetch_idx(path)
+                && ch_idx < state.chapters.len()
+            {
+                let bg_state = Arc::clone(&state);
+                tokio::spawn(async move {
+                    prefetch_chapter(bg_state, ch_idx).await;
+                });
+            }
+            write_response(
+                &mut stream,
+                "202 Accepted",
+                "application/json; charset=utf-8",
+                b"{\"ok\":true}",
+                Some("no-store"),
+            )
+            .await
+        }
+        _ => {
+            write_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                b"Not Found",
+                None,
+            )
+            .await
+        }
+    }
+}
+
+async fn handle_chapter_get<P: ExtensionProvider + 'static>(
+    stream: &mut TcpStream,
+    state: &Arc<ReaderState<P>>,
+    path: &str,
+) -> std::io::Result<()> {
+    let trimmed = path.trim_start_matches("/api/chapter/");
+    let segments: Vec<&str> = trimmed.split('/').collect();
+
+    // GET /api/chapter/{idx}/pages
+    if segments.len() == 2 && segments[1] == "pages" {
+        let Ok(ch_idx) = segments[0].parse::<usize>() else {
+            return write_json_error(stream, "400 Bad Request", "invalid chapter index").await;
+        };
+        let Some(chapter) = state.chapters.get(ch_idx) else {
+            return write_json_error(stream, "404 Not Found", "chapter out of range").await;
+        };
+
+        match load_chapter_pages(state, ch_idx).await {
+            Ok(source) => {
+                let total_pages = source.len();
+                let from_local_disk = matches!(source, ChapterPagesSource::LocalFiles(_));
+                let pages = (0..total_pages)
+                    .map(|idx| PageDescriptor {
+                        index: idx,
+                        url: format!(
+                            "/api/chapter/{ch_idx}/page/{idx}?token={}",
+                            state.token
+                        ),
+                    })
+                    .collect();
+                let resp = PagesResponse {
+                    chapter_index: ch_idx,
+                    chapter_name: chapter.name.clone(),
+                    total_pages,
+                    from_local_disk,
+                    pages,
+                };
+                let body = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+                return write_response(
+                    stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &body,
+                    Some("no-store"),
+                )
+                .await;
+            }
+            Err(e) => {
+                return write_json_error(
+                    stream,
+                    "502 Bad Gateway",
+                    &format!("failed to load chapter pages: {e}"),
+                )
+                .await;
+            }
+        }
+    }
+
+    // GET /api/chapter/{idx}/page/{page_idx}
+    if segments.len() == 3 && segments[1] == "page" {
+        let (Ok(ch_idx), Ok(page_idx)) = (segments[0].parse::<usize>(), segments[2].parse::<usize>())
+        else {
+            return write_json_error(stream, "400 Bad Request", "invalid chapter or page index")
+                .await;
+        };
+
+        match load_page_image(state, ch_idx, page_idx).await {
+            Ok(cached) => {
+                return write_response(
+                    stream,
+                    "200 OK",
+                    cached.content_type,
+                    &cached.bytes,
+                    Some("private, max-age=3600"),
+                )
+                .await;
+            }
+            Err(e) => {
+                return write_json_error(
+                    stream,
+                    "502 Bad Gateway",
+                    &format!("failed to fetch page {page_idx}: {e}"),
+                )
+                .await;
+            }
+        }
+    }
+
+    write_response(
+        stream,
+        "404 Not Found",
+        "text/plain; charset=utf-8",
+        b"Not Found",
+        None,
+    )
+    .await
+}
+
+fn parse_chapter_prefetch_idx(path: &str) -> Option<usize> {
+    let trimmed = path
+        .strip_prefix("/api/chapter/")?
+        .strip_suffix("/prefetch")?;
+    trimmed.parse::<usize>().ok()
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<ParsedRequest>> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+
+    let read_res = tokio::time::timeout(Duration::from_secs(HTTP_READ_TIMEOUT_SECS), async {
+        loop {
+            let n = stream.read(&mut chunk).await?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= MAX_HTTP_HEADER_BYTES {
+                break;
+            }
+        }
+        Ok::<(), std::io::Error>(())
+    })
+    .await;
+
+    if read_res.is_err() || buf.is_empty() {
+        return Ok(None);
+    }
+
+    let raw = String::from_utf8_lossy(&buf);
+    let mut lines = raw.lines();
+    let Some(request_line) = lines.next() else {
+        return Ok(None);
+    };
+    let mut parts = request_line.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return Ok(None);
+    };
+
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q)),
+        None => (target.to_string(), None),
+    };
+
+    let mut token = query.and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            if k == "token" {
+                Some(v.to_string())
+            } else {
+                None
+            }
+        })
+    });
+
+    if token.is_none() {
+        for line in lines {
+            if line.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':')
+                && k.eq_ignore_ascii_case("x-dmanga-token")
+            {
+                token = Some(v.trim().to_string());
+                break;
+            }
+        }
+    }
+
+    Ok(Some(ParsedRequest {
+        method: method.to_string(),
+        path,
+        token,
+    }))
+}
+
+async fn write_json_error(stream: &mut TcpStream, status: &str, msg: &str) -> std::io::Result<()> {
+    let body = serde_json::json!({ "error": msg }).to_string();
+    write_response(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+        Some("no-store"),
+    )
+    .await
+}
+
+async fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    cache_control: Option<&str>,
+) -> std::io::Result<()> {
+    let mut header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    if let Some(cc) = cache_control {
+        header.push_str(&format!("Cache-Control: {cc}\r\n"));
+    }
+    header.push_str("\r\n");
+
+    stream.write_all(header.as_bytes()).await?;
+    stream.write_all(body).await?;
+    stream.flush().await
+}

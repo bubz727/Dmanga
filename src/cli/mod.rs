@@ -22,6 +22,7 @@ Examples:
   dmanga info <url>                      Show manga details and chapter preview
   dmanga download <url> --latest 5       Download the latest 5 chapters
   dmanga read <url> --chapter 1          Open chapter 1 in the built-in reader
+  dmanga config show                     Inspect saved configuration settings
   dmanga update --check                  Check for a newer Dmanga release
   dmanga doctor                          Check JRE, sidecar, catalog, and browser health
 
@@ -67,6 +68,16 @@ Examples:
 const AUTH_AFTER_HELP: &str = "\
 Examples:
   dmanga auth https://example.com";
+
+const CONFIG_AFTER_HELP: &str = "\
+Examples:
+  dmanga config show
+  dmanga config get output-format
+  dmanga config set output-format cbz
+  dmanga config set image-format webp
+  dmanga config set concurrency 12
+  dmanga config reset
+  dmanga config path";
 
 const UPDATE_AFTER_HELP: &str = "\
 Examples:
@@ -236,6 +247,13 @@ pub enum Command {
         url: String,
     },
 
+    /// View or modify persistent Dmanga settings (config.json)
+    #[command(after_help = CONFIG_AFTER_HELP)]
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigAction>,
+    },
+
     /// Check for or install the latest Dmanga release
     #[command(after_help = UPDATE_AFTER_HELP)]
     Update {
@@ -312,6 +330,36 @@ pub enum ExtAction {
         #[arg(value_name = "NAME")]
         name: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    /// Display all current configuration settings
+    Show,
+
+    /// Print the value of a single configuration key
+    Get {
+        /// Setting key (e.g. output-format, image-format, theme, concurrency)
+        #[arg(value_name = "KEY")]
+        key: String,
+    },
+
+    /// Update a configuration key and save atomically to config.json
+    Set {
+        /// Setting key (e.g. output-format, image-format, theme, concurrency)
+        #[arg(value_name = "KEY")]
+        key: String,
+
+        /// New value for the setting
+        #[arg(value_name = "VALUE")]
+        value: String,
+    },
+
+    /// Reset all configuration settings back to defaults
+    Reset,
+
+    /// Print the path to config.json
+    Path,
 }
 
 /// Applies plain (non-colored) formatting and omits the `Usage:` header across
@@ -428,6 +476,7 @@ pub async fn run() -> Result<()> {
             .await
         }
         Some(Command::Auth { url }) => commands::auth::handle(&store, &url).await,
+        Some(Command::Config { action }) => commands::config::handle(&store, action).await,
         Some(Command::Update { check, pre, force }) => {
             commands::update::handle(check, pre, force).await
         }

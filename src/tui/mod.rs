@@ -1,7 +1,7 @@
 mod filters;
 mod keys;
 mod state;
-mod theme;
+pub mod theme;
 mod ui;
 mod worker;
 

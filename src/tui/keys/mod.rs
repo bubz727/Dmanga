@@ -1,0 +1,165 @@
+mod browse;
+mod detail;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::tui::keys::browse::{
+    handle_browse_key, handle_filter_popup_key, handle_filter_text_input, handle_search_input,
+};
+use crate::tui::keys::detail::{handle_detail_key, handle_range_input};
+use crate::tui::state::{ActiveTab, AppState, InputMode, LANG_FILTERS};
+use crate::tui::worker::TuiWorker;
+
+/// Processes a single key press. Returns `true` when the application should exit.
+pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool {
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        return true;
+    }
+
+    match app.input_mode {
+        InputMode::SearchManga => {
+            handle_search_input(app, worker, key);
+            return false;
+        }
+        InputMode::FilterExtensions => {
+            handle_ext_filter_input(app, key);
+            return false;
+        }
+        InputMode::ChapterRange => {
+            handle_range_input(app, key);
+            return false;
+        }
+        InputMode::FilterPopup => {
+            handle_filter_popup_key(app, worker, key);
+            return false;
+        }
+        InputMode::FilterText => {
+            handle_filter_text_input(app, key);
+            return false;
+        }
+        InputMode::Normal => {}
+    }
+
+    match key.code {
+        KeyCode::Char('q') => return true,
+        KeyCode::Char('t') => {
+            app.cycle_theme();
+            return false;
+        }
+        KeyCode::Char('1') => {
+            app.tab = ActiveTab::Browse;
+            return false;
+        }
+        KeyCode::Char('2') => {
+            app.tab = ActiveTab::Extensions;
+            app.clamp_selections();
+            return false;
+        }
+        KeyCode::Char('3') => {
+            app.tab = ActiveTab::Downloads;
+            app.clamp_selections();
+            return false;
+        }
+        _ => {}
+    }
+
+    match app.tab {
+        ActiveTab::Browse => {
+            if app.detail.is_some() {
+                handle_detail_key(app, worker, key);
+            } else {
+                handle_browse_key(app, worker, key);
+            }
+        }
+        ActiveTab::Extensions => handle_extensions_key(app, worker, key),
+        ActiveTab::Downloads => handle_downloads_key(app, key),
+    }
+    false
+}
+
+fn handle_ext_filter_input(app: &mut AppState, key: KeyEvent) {
+    match key.code {
+        KeyCode::Esc | KeyCode::Enter => {
+            app.input_mode = InputMode::Normal;
+            app.clamp_selections();
+        }
+        KeyCode::Backspace => {
+            app.ext_filter_input.pop();
+            app.selected_ext_idx = 0;
+        }
+        KeyCode::Char(c) => {
+            app.ext_filter_input.push(c);
+            app.selected_ext_idx = 0;
+        }
+        _ => {}
+    }
+}
+
+fn handle_extensions_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
+    match key.code {
+        KeyCode::Char('/') => {
+            app.input_mode = InputMode::FilterExtensions;
+        }
+        KeyCode::Char('l') => {
+            app.ext_lang_idx = (app.ext_lang_idx + 1) % LANG_FILTERS.len();
+            app.selected_ext_idx = 0;
+        }
+        KeyCode::Char('f') => {
+            app.ext_filter_mode = app.ext_filter_mode.next();
+            app.selected_ext_idx = 0;
+        }
+        KeyCode::Char('j') | KeyCode::Down => {
+            let len = app.filtered_extensions().len();
+            if len > 0 {
+                app.selected_ext_idx = (app.selected_ext_idx + 1).min(len - 1);
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            app.selected_ext_idx = app.selected_ext_idx.saturating_sub(1);
+        }
+        KeyCode::Enter | KeyCode::Char('i') => {
+            if let Some(ext) = app.filtered_extensions().get(app.selected_ext_idx) {
+                let pkg = ext.package_name.clone();
+                app.busy = true;
+                worker.install_extension(pkg);
+            }
+        }
+        KeyCode::Char('u') => {
+            if let Some(ext) = app.filtered_extensions().get(app.selected_ext_idx) {
+                let pkg = ext.package_name.clone();
+                app.busy = true;
+                worker.update_extensions(Some(pkg));
+            }
+        }
+        KeyCode::Char('U') => {
+            app.busy = true;
+            worker.update_extensions(None);
+        }
+        KeyCode::Char('x') => {
+            if let Some(ext) = app.filtered_extensions().get(app.selected_ext_idx) {
+                let pkg = ext.package_name.clone();
+                app.busy = true;
+                worker.remove_extension(pkg);
+            }
+        }
+        KeyCode::Char('R') => {
+            app.busy = true;
+            worker.load_initial_catalog(true);
+        }
+        _ => {}
+    }
+}
+
+fn handle_downloads_key(app: &mut AppState, key: KeyEvent) {
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => {
+            if !app.jobs.is_empty() {
+                app.selected_job_idx = (app.selected_job_idx + 1).min(app.jobs.len() - 1);
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            app.selected_job_idx = app.selected_job_idx.saturating_sub(1);
+        }
+        _ => {}
+    }
+}

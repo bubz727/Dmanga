@@ -279,25 +279,50 @@ fn pick_source<'a>(sources: &'a [SourceInfo], preferred_lang: Option<&str>) -> R
 }
 
 /// Attempts to fetch manga details using the standard relative URL first, then falls back
-/// to extracting a manga slug/ID segment (e.g. `/manga/<id>/...` -> `<id>`) for extensions
-/// like AllManga that store bare IDs in `SManga.url`.
+/// to the trimmed series path (e.g. `/title/<slug>`) and finally bare ID (`<slug>`) for
+/// extensions like AllManga or GigaViewer that store bare IDs in `SManga.url`.
 async fn resolve_manga_details<P: ExtensionProvider>(
     provider: &P,
     source_id: &str,
     raw_url: &str,
 ) -> Result<(String, Manga)> {
     let relative = extract_relative_url(raw_url)?;
-    match provider.manga_details(source_id, &relative).await {
-        Ok(details) => Ok((relative, details)),
-        Err(first_err) => {
-            if let Some(id_candidate) = extract_manga_id_fallback(raw_url)
-                && let Ok(details) = provider.manga_details(source_id, &id_candidate).await
-            {
-                return Ok((id_candidate, details));
-            }
-            Err(first_err.into())
+    let mut candidates = vec![relative];
+    if let Some(series_path) = extract_series_path_fallback(raw_url)
+        && !candidates.contains(&series_path)
+    {
+        candidates.push(series_path);
+    }
+    if let Some(id_candidate) = extract_manga_id_fallback(raw_url)
+        && !candidates.contains(&id_candidate)
+    {
+        candidates.push(id_candidate);
+    }
+
+    let mut last_err = None;
+    for candidate in candidates {
+        match provider.manga_details(source_id, &candidate).await {
+            Ok(details) => return Ok((candidate, details)),
+            Err(e) => last_err = Some(e),
         }
     }
+    Err(last_err
+        .map(anyhow::Error::from)
+        .unwrap_or_else(|| anyhow::anyhow!("failed to resolve manga URL: {raw_url}")))
+}
+
+fn extract_series_path_fallback(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let segments: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segments.len() >= 3
+        && matches!(
+            segments[0].to_ascii_lowercase().as_str(),
+            "manga" | "title" | "series" | "comic" | "comics" | "episode"
+        )
+    {
+        return Some(format!("/{}/{}", segments[0], segments[1]));
+    }
+    None
 }
 
 fn extract_manga_id_fallback(raw_url: &str) -> Option<String> {

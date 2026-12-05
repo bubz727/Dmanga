@@ -57,6 +57,7 @@ pub fn format_chapter_folder(chapter: &Chapter) -> String {
         let lower = sanitized_name.to_ascii_lowercase();
         if lower.contains(&format!("ch {num_str}"))
             || lower.contains(&format!("ch.{num_str}"))
+            || lower.contains(&format!("ch. {num_str}"))
             || lower.contains(&format!("chapter {num_str}"))
         {
             sanitized_name

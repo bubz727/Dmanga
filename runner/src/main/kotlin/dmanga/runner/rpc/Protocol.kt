@@ -73,6 +73,7 @@ data class MangaDto(
     val description: String? = null,
     val genres: List<String> = emptyList(),
     val status: String = "UNKNOWN",
+    val memo: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable
@@ -88,6 +89,7 @@ data class ChapterDto(
     val number: Float,
     val dateUpload: Long,
     val scanlator: String? = null,
+    val memo: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable
@@ -106,4 +108,11 @@ data class PageDto(
 @Serializable
 data class PagesResult(
     val pages: List<PageDto>,
+)
+
+@Serializable
+data class FetchImageResult(
+    val savedPath: String,
+    val bytes: Long,
+    val contentType: String?,
 )

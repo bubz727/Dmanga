@@ -67,3 +67,11 @@ pub struct ChaptersResult {
 pub struct PagesResult {
     pub pages: Vec<Page>,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchImageResult {
+    pub saved_path: String,
+    pub bytes: u64,
+    pub content_type: Option<String>,
+}

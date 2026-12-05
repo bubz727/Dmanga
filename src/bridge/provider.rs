@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::bridge::JvmSidecar;
-use crate::bridge::protocol::{ChaptersResult, LoadExtResult, PagesResult};
+use crate::bridge::protocol::{ChaptersResult, FetchImageResult, LoadExtResult, PagesResult};
 use crate::error::Result;
 use crate::model::{Chapter, Manga, MangasPage, Page, SourceInfo};
 use crate::provider::ExtensionProvider;
@@ -75,17 +75,36 @@ impl ExtensionProvider for KeiyoushiJvmProvider {
         Ok(res.chapters)
     }
 
-    async fn pages(&self, source_id: &str, chapter_url: &str) -> Result<Vec<Page>> {
+    async fn pages(&self, source_id: &str, chapter: &Chapter) -> Result<Vec<Page>> {
         let res: PagesResult = self
             .sidecar
             .call(
                 "source.pages",
                 json!({
                     "sourceId": source_id,
-                    "chapterUrl": chapter_url,
+                    "chapterUrl": chapter.url,
+                    "memo": chapter.memo,
                 }),
             )
             .await?;
         Ok(res.pages)
+    }
+
+    async fn fetch_image(&self, source_id: &str, page: &Page, dest_path: &Path) -> Result<u64> {
+        let image_url = page.image_url.as_deref().unwrap_or(&page.url);
+        let res: FetchImageResult = self
+            .sidecar
+            .call(
+                "source.fetchImage",
+                json!({
+                    "sourceId": source_id,
+                    "index": page.index,
+                    "pageUrl": page.url,
+                    "imageUrl": image_url,
+                    "destPath": dest_path.to_string_lossy(),
+                }),
+            )
+            .await?;
+        Ok(res.bytes)
     }
 }

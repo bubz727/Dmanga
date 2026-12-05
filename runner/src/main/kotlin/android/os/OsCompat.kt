@@ -48,3 +48,66 @@ object SystemClock {
     @JvmStatic
     fun uptimeMillis(): Long = System.currentTimeMillis()
 }
+
+/**
+ * Minimal desktop shim for Android's [Looper].
+ */
+class Looper private constructor() {
+    companion object {
+        private val mainLooper = Looper()
+
+        @JvmStatic
+        fun getMainLooper(): Looper = mainLooper
+
+        @JvmStatic
+        fun myLooper(): Looper = mainLooper
+    }
+}
+
+/**
+ * Desktop shim for Android's [Handler].
+ * Executes `post` synchronously and schedules `postDelayed` on a daemon [java.util.concurrent.ScheduledExecutorService]
+ * without blocking the caller thread (so WebView timeout timers do not block `loadUrl`/`loadDataWithBaseURL`).
+ */
+open class Handler(@Suppress("UNUSED_PARAMETER") looper: Looper = Looper.getMainLooper()) {
+    private val scheduled = java.util.concurrent.ConcurrentHashMap<Runnable, java.util.concurrent.ScheduledFuture<*>>()
+
+    fun post(r: Runnable): Boolean {
+        r.run()
+        return true
+    }
+
+    fun postDelayed(r: Runnable, delayMillis: Long): Boolean {
+        if (delayMillis <= 0L) {
+            r.run()
+            return true
+        }
+        val future = scheduler.schedule(
+            {
+                scheduled.remove(r)
+                r.run()
+            },
+            delayMillis,
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
+        scheduled[r] = future
+        return true
+    }
+
+    fun removeCallbacks(r: Runnable) {
+        scheduled.remove(r)?.cancel(false)
+    }
+
+    fun removeCallbacksAndMessages(@Suppress("UNUSED_PARAMETER") token: Any?) {
+        for ((key, future) in scheduled) {
+            future.cancel(false)
+            scheduled.remove(key)
+        }
+    }
+
+    companion object {
+        private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "dmanga-handler-timer").apply { isDaemon = true }
+        }
+    }
+}

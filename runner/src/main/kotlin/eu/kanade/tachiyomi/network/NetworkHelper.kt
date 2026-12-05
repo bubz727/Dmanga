@@ -1,10 +1,20 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
+import dmanga.runner.rpc.HostBridge
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -47,11 +57,105 @@ class UserAgentInterceptor(private val defaultUserAgent: String) : Interceptor {
 }
 
 /**
- * Placeholder Cloudflare interceptor required by Keiyoushi's `KeiSource` client builder.
- * Will be wired to Rust's CDP `host.solveCloudflare` reverse-RPC in Phase 2.
+ * Thread-safe in-memory [CookieJar] shared across OkHttp requests and populated by [CloudflareInterceptor].
  */
-class CloudflareInterceptor : Interceptor {
-    override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(chain.request())
+class MemoryCookieJar : CookieJar {
+    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val host = url.host.lowercase()
+        val list = store.computeIfAbsent(host) { mutableListOf() }
+        synchronized(list) {
+            for (cookie in cookies) {
+                list.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                list.add(cookie)
+            }
+        }
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val host = url.host.lowercase()
+        val result = mutableListOf<Cookie>()
+        for ((domain, list) in store) {
+            if (host == domain || host.endsWith(".$domain")) {
+                synchronized(list) {
+                    list.removeAll { it.expiresAt < now }
+                    result.addAll(list.filter { it.matches(url) })
+                }
+            }
+        }
+        return result
+    }
+
+    fun putRawCookies(url: HttpUrl, cookies: List<Cookie>) {
+        saveFromResponse(url, cookies)
+    }
+}
+
+/**
+ * Detects Cloudflare HTTP 403/503 challenges and delegates solving to the Rust CDP controller
+ * via reverse-RPC (`host.solveCloudflare`), then replays the request with fresh clearance cookies.
+ */
+class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val originalRequest = chain.request()
+        val response = chain.proceed(originalRequest)
+
+        if (!isCloudflareChallenge(response)) {
+            return response
+        }
+
+        if (!HostBridge.isAttached()) {
+            return response
+        }
+
+        response.close()
+        val url = originalRequest.url
+        val ua = originalRequest.header("User-Agent") ?: ""
+        val solved = HostBridge.callHost(
+            "host.solveCloudflare",
+            JsonObject(
+                mapOf(
+                    "url" to JsonPrimitive(url.toString()),
+                    "userAgent" to JsonPrimitive(ua),
+                ),
+            ),
+        ).jsonObject
+
+        val solvedUa = solved["userAgent"]?.jsonPrimitive?.content ?: ua
+        val parsedCookies = solved["cookies"]?.jsonArray?.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val value = obj["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val domain = (obj["domain"]?.jsonPrimitive?.content ?: url.host).trimStart('.')
+            val path = obj["path"]?.jsonPrimitive?.content ?: "/"
+            runCatching {
+                Cookie.Builder()
+                    .name(name)
+                    .value(value)
+                    .domain(domain)
+                    .path(path)
+                    .build()
+            }.getOrNull()
+        }.orEmpty()
+
+        cookieJar.putRawCookies(url, parsedCookies)
+
+        val retryBuilder = originalRequest.newBuilder()
+        if (solvedUa.isNotBlank()) {
+            retryBuilder.header("User-Agent", solvedUa)
+        }
+        return chain.proceed(retryBuilder.build())
+    }
+
+    private fun isCloudflareChallenge(response: Response): Boolean {
+        if (response.code != 403 && response.code != 503) return false
+        val server = response.header("Server").orEmpty().lowercase()
+        val mitigated = response.header("cf-mitigated").orEmpty().lowercase()
+        return mitigated.contains("challenge") || server.contains("cloudflare")
+    }
 }
 
 /**
@@ -64,13 +168,16 @@ class CloudflareInterceptor : Interceptor {
  *   because `KeiSource` attaches its own compression interceptor.
  */
 class NetworkHelper(@Suppress("UNUSED_PARAMETER") context: Context) {
+    val cookieJar: MemoryCookieJar = MemoryCookieJar()
+
     val client: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(2, TimeUnit.MINUTES)
         .addInterceptor(UncaughtExceptionInterceptor())
         .addInterceptor(UserAgentInterceptor(DEFAULT_USER_AGENT))
-        .addInterceptor(CloudflareInterceptor())
+        .addInterceptor(CloudflareInterceptor(cookieJar))
         .build()
 
     companion object {

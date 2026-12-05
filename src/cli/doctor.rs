@@ -4,6 +4,7 @@ use anyhow::Result;
 use tokio::process::Command;
 
 use crate::bridge::{JvmSidecar, discover_runner_jar};
+use crate::cdp::browser::discover_chromium_browser;
 use crate::repo::ExtensionStore;
 
 /// Runs environment and runtime diagnostics (`dmanga doctor`).
@@ -35,7 +36,7 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
     match runner_jar {
         Some(jar) if jar.is_file() => {
             println!("[OK]   Runner JAR     : {}", jar.display());
-            match JvmSidecar::spawn(&jar, Some(&store.paths().prefs_dir())) {
+            match JvmSidecar::spawn(&jar, Some(&store.paths().prefs_dir()), None) {
                 Ok(sidecar) => {
                     match sidecar.ping().await {
                         Ok(ping) => println!(
@@ -71,6 +72,14 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
             reg.extensions.len()
         ),
         Err(e) => println!("[FAIL] Installed exts : failed to read registry ({e})"),
+    }
+
+    // 5. Chromium CDP browser check
+    match discover_chromium_browser() {
+        Some(path) => println!("[OK]   CDP browser    : {}", path.display()),
+        None => println!(
+            "[WARN] CDP browser    : no Brave/Chrome/Edge found (set DMANGA_BROWSER_PATH for Cloudflare/WebView)"
+        ),
     }
 
     Ok(())

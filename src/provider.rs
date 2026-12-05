@@ -38,6 +38,13 @@ pub trait ExtensionProvider: Send + Sync {
     fn pages(
         &self,
         source_id: &str,
-        chapter_url: &str,
+        chapter: &Chapter,
     ) -> impl Future<Output = Result<Vec<Page>>> + Send;
+
+    fn fetch_image(
+        &self,
+        source_id: &str,
+        page: &Page,
+        dest_path: &Path,
+    ) -> impl Future<Output = Result<u64>> + Send;
 }

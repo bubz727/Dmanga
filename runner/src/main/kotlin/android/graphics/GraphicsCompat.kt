@@ -9,6 +9,11 @@ import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
 
 /**
+ * Desktop shim for Android's [Point].
+ */
+data class Point(@JvmField var x: Int = 0, @JvmField var y: Int = 0)
+
+/**
  * Desktop shim for Android's [Rect].
  */
 data class Rect(var left: Int = 0, var top: Int = 0, var right: Int = 0, var bottom: Int = 0) {

@@ -29,6 +29,9 @@ open class Context(private val prefsDir: File? = resolveDefaultPrefsDir()) {
 
     open fun getApplicationContext(): Context = this
 
+    open val resources: android.content.res.Resources
+        get() = android.content.res.Resources.getSystem()
+
     open fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
         prefsStore.computeIfAbsent(name) { prefName ->
             val file = prefsDir?.let { dir ->

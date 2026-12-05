@@ -62,6 +62,46 @@ pub enum Command {
         lang: Option<String>,
     },
 
+    /// Download chapters from a manga URL with optional range/latest filtering.
+    Download {
+        /// Direct manga URL (extension is auto-detected from homeUrl).
+        url: String,
+
+        /// Chapter range expression (e.g. "1-10,14.5,20-25").
+        #[arg(short = 'r', long)]
+        range: Option<String>,
+
+        /// Download only the latest N chapters.
+        #[arg(long)]
+        latest: Option<usize>,
+
+        /// Number of concurrent image workers (1..=32).
+        #[arg(short = 'c', long, default_value_t = 10)]
+        concurrency: usize,
+
+        /// Output root directory.
+        #[arg(short = 'o', long, default_value = "downloads")]
+        output: PathBuf,
+
+        /// Preferred source language code when an extension exposes multiple languages.
+        #[arg(short = 'l', long)]
+        lang: Option<String>,
+
+        /// Re-download existing pages instead of resuming/skipping.
+        #[arg(long)]
+        force: bool,
+
+        /// Force all image requests through the extension provider (needed for descrambling).
+        #[arg(long)]
+        via_provider: bool,
+    },
+
+    /// Open a visible browser window on a URL so the user can complete Cloudflare or site verification.
+    Auth {
+        /// Target website URL (e.g. https://mkissa.to).
+        url: String,
+    },
+
     /// Diagnose JRE, JVM sidecar, extension catalog, and data directory health.
     Doctor,
 }
@@ -136,6 +176,31 @@ pub async fn run() -> Result<()> {
         Command::Info { url, lang } => {
             manga::handle_info(&store, cli.runner_jar.as_deref(), &url, lang.as_deref()).await
         }
+        Command::Download {
+            url,
+            range,
+            latest,
+            concurrency,
+            output,
+            lang,
+            force,
+            via_provider,
+        } => {
+            manga::handle_download(
+                &store,
+                cli.runner_jar.as_deref(),
+                &url,
+                range.as_deref(),
+                latest,
+                concurrency,
+                &output,
+                lang.as_deref(),
+                force,
+                via_provider,
+            )
+            .await
+        }
+        Command::Auth { url } => manga::handle_auth(&store, &url).await,
         Command::Doctor => doctor::handle(&store, cli.runner_jar.as_deref()).await,
     }
 }

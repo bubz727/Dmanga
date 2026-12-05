@@ -4,6 +4,7 @@ pub mod provider;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,9 +15,11 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use crate::bridge::protocol::{PingResult, RpcRequest, RpcResponse};
+use crate::cdp::CdpController;
 use crate::error::{DmangaError, Result};
 
 const DEFAULT_RPC_TIMEOUT_SECS: u64 = 45;
+const REVERSE_RPC_TIMEOUT_SECS: u64 = 120;
 const MAX_RESTARTS_IN_WINDOW: usize = 3;
 const RESTART_WINDOW_SECS: u64 = 60;
 
@@ -59,7 +62,8 @@ struct SidecarState {
     loaded_extensions: HashMap<String, PathBuf>,
 }
 
-/// Manages a Kotlin/JVM extension runner child process over NDJSON stdio with bounded auto-restart.
+/// Manages a Kotlin/JVM extension runner child process over bidirectional NDJSON stdio
+/// with bounded auto-restart and reverse-RPC dispatch to [CdpController].
 ///
 /// Process hygiene invariant:
 /// - `kill_on_drop(true)` is set on the spawned child and `Drop` issues a best-effort `start_kill()`
@@ -67,17 +71,23 @@ struct SidecarState {
 pub struct JvmSidecar {
     runner_jar: PathBuf,
     prefs_dir: Option<PathBuf>,
+    cdp: Option<Arc<CdpController>>,
     state: Mutex<SidecarState>,
     next_id: AtomicU64,
 }
 
 impl JvmSidecar {
     /// Spawns `java -Xms64m -Xmx512m -jar <runner_jar>` and connects its stdio pipes.
-    pub fn spawn(runner_jar: &Path, prefs_dir: Option<&Path>) -> Result<Self> {
+    pub fn spawn(
+        runner_jar: &Path,
+        prefs_dir: Option<&Path>,
+        cdp: Option<Arc<CdpController>>,
+    ) -> Result<Self> {
         let transport = spawn_transport(runner_jar, prefs_dir)?;
         Ok(Self {
             runner_jar: runner_jar.to_path_buf(),
             prefs_dir: prefs_dir.map(Path::to_path_buf),
+            cdp,
             state: Mutex::new(SidecarState {
                 transport: Some(transport),
                 restart_timestamps: VecDeque::new(),
@@ -100,8 +110,8 @@ impl JvmSidecar {
             .insert(pkg.to_string(), jar_path.to_path_buf());
     }
 
-    /// Sends a JSON-RPC 2.0 request and awaits the matching NDJSON response frame.
-    /// Automatically respawns the sidecar (up to 3 times per 60s) if the child exited unexpectedly.
+    /// Sends a JSON-RPC 2.0 request and awaits the matching NDJSON response frame,
+    /// transparently servicing any reverse-RPC callbacks (`host.solveCloudflare`, `host.webviewLoad`).
     pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let mut guard = self.state.lock().await;
 
@@ -128,8 +138,7 @@ impl JvmSidecar {
         let mut payload = serde_json::to_string(&req)?;
         payload.push('\n');
 
-        let timeout_dur = Duration::from_secs(DEFAULT_RPC_TIMEOUT_SECS);
-        let line_res = tokio::time::timeout(timeout_dur, async {
+        let write_res = async {
             transport
                 .stdin
                 .write_all(payload.as_bytes())
@@ -140,52 +149,194 @@ impl JvmSidecar {
                 .flush()
                 .await
                 .map_err(|_| DmangaError::SidecarClosed)?;
-
-            let mut buf = String::new();
-            let read = transport
-                .stdout
-                .read_line(&mut buf)
-                .await
-                .map_err(DmangaError::IpcIo)?;
-            if read == 0 {
-                return Err(DmangaError::SidecarClosed);
-            }
-            Ok(buf)
-        })
+            Ok::<(), DmangaError>(())
+        }
         .await;
 
-        let line = match line_res {
-            Ok(Ok(line)) => line,
-            Ok(Err(DmangaError::SidecarClosed)) => {
-                state.transport = None;
-                return Err(DmangaError::SidecarClosed);
+        if let Err(DmangaError::SidecarClosed) = write_res {
+            state.transport = None;
+            return Err(DmangaError::SidecarClosed);
+        }
+        write_res?;
+
+        let mut timeout_secs = DEFAULT_RPC_TIMEOUT_SECS;
+        loop {
+            let mut line = String::new();
+            let read_res = tokio::time::timeout(
+                Duration::from_secs(timeout_secs),
+                transport.stdout.read_line(&mut line),
+            )
+            .await;
+
+            let bytes_read = match read_res {
+                Ok(Ok(0)) => {
+                    state.transport = None;
+                    return Err(DmangaError::SidecarClosed);
+                }
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => return Err(DmangaError::IpcIo(e)),
+                Err(_) => {
+                    return Err(DmangaError::IpcTimeout {
+                        method: method.to_string(),
+                        timeout_secs,
+                    });
+                }
+            };
+            if bytes_read == 0 || line.trim().is_empty() {
+                continue;
             }
-            Ok(Err(e)) => return Err(e),
-            Err(_) => {
-                return Err(DmangaError::IpcTimeout {
-                    method: method.to_string(),
-                    timeout_secs: DEFAULT_RPC_TIMEOUT_SECS,
+
+            let raw_val: Value = serde_json::from_str(&line)?;
+            // Distinguish reverse-RPC requests (have "method") from responses to our request.
+            if let Some(host_method) = raw_val.get("method").and_then(Value::as_str) {
+                timeout_secs = REVERSE_RPC_TIMEOUT_SECS;
+                let host_id = raw_val.get("id").cloned().unwrap_or(Value::Null);
+                let host_params = raw_val
+                    .get("params")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let reply = self
+                    .handle_reverse_rpc(host_id, host_method, &host_params)
+                    .await;
+                let mut reply_line = serde_json::to_string(&reply)?;
+                reply_line.push('\n');
+                transport
+                    .stdin
+                    .write_all(reply_line.as_bytes())
+                    .await
+                    .map_err(|_| DmangaError::SidecarClosed)?;
+                transport
+                    .stdin
+                    .flush()
+                    .await
+                    .map_err(|_| DmangaError::SidecarClosed)?;
+                continue;
+            }
+
+            let resp: RpcResponse = serde_json::from_value(raw_val)?;
+            if let Some(err) = resp.error {
+                let kind = err
+                    .data
+                    .map(|d| format!("{}:{}", d.kind, d.exception))
+                    .unwrap_or_else(|| "UNKNOWN".to_string());
+                return Err(DmangaError::Rpc {
+                    code: err.code,
+                    kind,
+                    message: err.message,
                 });
             }
+
+            let result_val = resp.result.ok_or_else(|| DmangaError::MissingRpcResult {
+                method: method.to_string(),
+            })?;
+            return Ok(serde_json::from_value(result_val)?);
+        }
+    }
+
+    async fn handle_reverse_rpc(&self, id: Value, method: &str, params: &Value) -> Value {
+        let Some(cdp) = &self.cdp else {
+            return json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32020,
+                    "message": "CDP controller is not attached to sidecar"
+                }
+            });
         };
 
-        let resp: RpcResponse = serde_json::from_str(&line)?;
-        if let Some(err) = resp.error {
-            let kind = err
-                .data
-                .map(|d| format!("{}:{}", d.kind, d.exception))
-                .unwrap_or_else(|| "UNKNOWN".to_string());
-            return Err(DmangaError::Rpc {
-                code: err.code,
-                kind,
-                message: err.message,
-            });
-        }
+        let result: Result<Value> = match method {
+            "host.solveCloudflare" => {
+                let url = params.get("url").and_then(Value::as_str).unwrap_or_default();
+                let ua = params.get("userAgent").and_then(Value::as_str);
+                eprintln!("[cdp] Solving Cloudflare challenge for {url}...");
+                match cdp.solve_cloudflare(url, ua).await {
+                    Ok(sol) => serde_json::to_value(sol).map_err(DmangaError::from),
+                    Err(e) => Err(e),
+                }
+            }
+            "host.webviewOpen" => {
+                let url = params.get("url").and_then(Value::as_str).unwrap_or_default();
+                let html_data = params.get("htmlData").and_then(Value::as_str);
+                let headers: HashMap<String, String> = params
+                    .get("headers")
+                    .and_then(Value::as_object)
+                    .map(|obj| {
+                        obj.iter()
+                            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let js_interfaces: HashMap<String, Vec<String>> = params
+                    .get("jsInterfaces")
+                    .and_then(Value::as_object)
+                    .map(|obj| {
+                        obj.iter()
+                            .filter_map(|(k, v)| {
+                                v.as_array().map(|arr| {
+                                    let methods = arr
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .map(ToOwned::to_owned)
+                                        .collect();
+                                    (k.clone(), methods)
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match cdp
+                    .webview_open(url, &headers, html_data, &js_interfaces)
+                    .await
+                {
+                    Ok(res) => serde_json::to_value(res).map_err(DmangaError::from),
+                    Err(e) => Err(e),
+                }
+            }
+            "host.webviewEval" => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let script = params
+                    .get("script")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let wait_ms = params
+                    .get("waitMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1_200);
+                match cdp.webview_eval(session_id, script, wait_ms).await {
+                    Ok(res) => serde_json::to_value(res).map_err(DmangaError::from),
+                    Err(e) => Err(e),
+                }
+            }
+            "host.webviewClose" => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                cdp.webview_close(session_id).await;
+                Ok(json!({ "closed": true }))
+            }
+            _ => Err(DmangaError::Rpc {
+                code: -32601,
+                kind: "METHOD_NOT_FOUND".to_string(),
+                message: format!("unknown reverse-RPC method: {method}"),
+            }),
+        };
 
-        let result_val = resp.result.ok_or_else(|| DmangaError::MissingRpcResult {
-            method: method.to_string(),
-        })?;
-        Ok(serde_json::from_value(result_val)?)
+        match result {
+            Ok(val) => json!({ "jsonrpc": "2.0", "id": id, "result": val }),
+            Err(e) => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32000,
+                    "message": e.to_string()
+                }
+            }),
+        }
     }
 
     async fn respawn_locked(&self, state: &mut SidecarState) -> Result<()> {
@@ -214,7 +365,6 @@ impl JvmSidecar {
             self.prefs_dir.as_deref(),
         )?);
 
-        // Reload previously active extensions into the fresh JVM instance.
         let to_reload: Vec<(String, PathBuf)> = state
             .loaded_extensions
             .iter()

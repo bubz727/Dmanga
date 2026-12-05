@@ -1,16 +1,21 @@
 package dmanga.runner.rpc
 
 import dmanga.runner.loader.ExtensionManager
+import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
@@ -50,6 +55,7 @@ class Dispatcher(
                 "source.mangaDetails" -> handleMangaDetails(request.params)
                 "source.chapters" -> handleChapters(request.params)
                 "source.pages" -> handlePages(request.params)
+                "source.fetchImage" -> handleFetchImage(request.params)
 
                 else -> {
                     return RpcResponse(
@@ -126,7 +132,10 @@ class Dispatcher(
     private suspend fun handleMangaDetails(params: JsonObject): JsonElement {
         val source = extensions.getSource(params.requireSourceId())
         val mangaUrl = params.requireString("mangaUrl")
-        val seed = SManga.create().apply { url = mangaUrl }
+        val seed = SManga.create().apply {
+            url = mangaUrl
+            memo = params.optionalJsonObject("memo")
+        }
         val updated = source.getMangaUpdate(
             manga = seed,
             chapters = emptyList(),
@@ -139,7 +148,10 @@ class Dispatcher(
     private suspend fun handleChapters(params: JsonObject): JsonElement {
         val source = extensions.getSource(params.requireSourceId())
         val mangaUrl = params.requireString("mangaUrl")
-        val seed = SManga.create().apply { url = mangaUrl }
+        val seed = SManga.create().apply {
+            url = mangaUrl
+            memo = params.optionalJsonObject("memo")
+        }
         val updated = source.getMangaUpdate(
             manga = seed,
             chapters = emptyList(),
@@ -153,6 +165,7 @@ class Dispatcher(
                 number = ch.chapter_number,
                 dateUpload = ch.date_upload,
                 scanlator = ch.scanlator,
+                memo = ch.memo,
             )
         }
         return json.encodeToJsonElement(ChaptersResult(chapters))
@@ -161,7 +174,10 @@ class Dispatcher(
     private suspend fun handlePages(params: JsonObject): JsonElement {
         val source = extensions.getSource(params.requireSourceId())
         val chapterUrl = params.requireString("chapterUrl")
-        val chapter = SChapter.create().apply { url = chapterUrl }
+        val chapter = SChapter.create().apply {
+            url = chapterUrl
+            memo = params.optionalJsonObject("memo")
+        }
         val sourceHeaders = if (source is HttpSource) {
             source.headers.toMultimap().mapValues { it.value.joinToString(", ") }
         } else {
@@ -181,6 +197,54 @@ class Dispatcher(
             )
         }
         return json.encodeToJsonElement(PagesResult(pages))
+    }
+
+    /**
+     * Fetches a page image through the source's OkHttp client (executing any custom imageInterceptor
+     * or Bitmap tile descrambler) and writes the raw bytes directly to `destPath` on disk.
+     */
+    private suspend fun handleFetchImage(params: JsonObject): JsonElement {
+        val source = extensions.getSource(params.requireSourceId())
+        val httpSource = source as? HttpSource
+            ?: throw IllegalArgumentException("Source ${source.id} is not an HttpSource")
+        val imageUrl = params.requireString("imageUrl")
+        val destPath = params.requireString("destPath")
+        val pageUrl = params["pageUrl"]?.jsonPrimitive?.content ?: ""
+        val pageIndex = params.optionalInt("index", 0)
+
+        val page = Page(index = pageIndex, url = pageUrl, imageUrl = imageUrl)
+        val request = invokeImageRequest(httpSource, page)
+        val destFile = File(destPath)
+        destFile.parentFile?.mkdirs()
+
+        httpSource.client.newCall(request).awaitSuccess().use { resp ->
+            val body = resp.body
+            val contentType = resp.header("Content-Type")
+            val written = destFile.outputStream().use { out ->
+                body.byteStream().copyTo(out)
+            }
+            return json.encodeToJsonElement(
+                FetchImageResult(
+                    savedPath = destFile.absolutePath,
+                    bytes = written,
+                    contentType = contentType,
+                ),
+            )
+        }
+    }
+
+    private fun invokeImageRequest(source: HttpSource, page: Page): okhttp3.Request {
+        // Call protected HttpSource.imageRequest(Page) via reflection so custom extension overrides run.
+        var clazz: Class<*>? = source.javaClass
+        while (clazz != null) {
+            val method = runCatching { clazz.getDeclaredMethod("imageRequest", Page::class.java) }.getOrNull()
+            if (method != null) {
+                method.isAccessible = true
+                return method.invoke(source, page) as okhttp3.Request
+            }
+            clazz = clazz.superclass
+        }
+        return GET(page.imageUrl!!, source.headers)
     }
 
     private fun CatalogueSource.toDto(): SourceDto = SourceDto(
@@ -204,6 +268,7 @@ class Dispatcher(
             ?.filter { it.isNotEmpty() }
             ?: emptyList(),
         status = mapStatus(status),
+        memo = memo,
     )
 
     private fun mapStatus(status: Int): String = when (status) {
@@ -226,4 +291,7 @@ class Dispatcher(
 
     private fun JsonObject.optionalInt(key: String, default: Int): Int =
         this[key]?.jsonPrimitive?.intOrNull ?: default
+
+    private fun JsonObject.optionalJsonObject(key: String): JsonObject =
+        runCatching { this[key]?.jsonObject }.getOrNull() ?: JsonObject(emptyMap())
 }

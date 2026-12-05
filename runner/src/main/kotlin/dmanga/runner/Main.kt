@@ -42,6 +42,7 @@ fun main() {
     val extensions = ExtensionManager()
     val dispatcher = Dispatcher(extensions, json)
     val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+    dmanga.runner.rpc.HostBridge.attach(reader, rpcOut, json)
 
     try {
         runBlocking {

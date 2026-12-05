@@ -54,6 +54,9 @@ pub struct Manga {
     pub genres: Vec<String>,
     #[serde(default)]
     pub status: MangaStatus,
+    /// Opaque provider-specific metadata carried between requests (e.g. extensionLib 1.6 `memo`).
+    #[serde(default = "default_empty_object")]
+    pub memo: serde_json::Value,
 }
 
 /// Paginated manga listing returned by popular, latest, and search queries.
@@ -73,6 +76,13 @@ pub struct Chapter {
     pub number: f32,
     pub date_upload: i64,
     pub scanlator: Option<String>,
+    /// Opaque provider-specific metadata carried between chapter list and page list calls.
+    #[serde(default = "default_empty_object")]
+    pub memo: serde_json::Value,
+}
+
+fn default_empty_object() -> serde_json::Value {
+    serde_json::json!({})
 }
 
 /// Backend-agnostic chapter page entry.

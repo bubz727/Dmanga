@@ -160,7 +160,10 @@ impl CdpController {
         }
         if !js_interfaces.is_empty() {
             let _ = session
-                .send_cdp("Runtime.addBinding", json!({ "name": "__dmanga_js_bridge" }))
+                .send_cdp(
+                    "Runtime.addBinding",
+                    json!({ "name": "__dmanga_js_bridge" }),
+                )
                 .await;
             let bootstrap_js = build_js_interface_shim(js_interfaces);
             let _ = session
@@ -182,8 +185,12 @@ impl CdpController {
                 .await;
         }
 
-        session.send_cdp("Page.navigate", json!({ "url": url })).await?;
-        session.wait_for_js_calls(Duration::from_millis(2_500)).await;
+        session
+            .send_cdp("Page.navigate", json!({ "url": url }))
+            .await?;
+        session
+            .wait_for_js_calls(Duration::from_millis(2_500))
+            .await;
 
         let eval = session
             .send_cdp(
@@ -222,7 +229,10 @@ impl CdpController {
 
         let intercepted = session.drain_observed_urls();
         let js_calls = session.drain_js_calls();
-        let session_id = format!("wv-{}", self.next_webview_id.fetch_add(1, Ordering::Relaxed));
+        let session_id = format!(
+            "wv-{}",
+            self.next_webview_id.fetch_add(1, Ordering::Relaxed)
+        );
         self.active_webviews
             .lock()
             .await
@@ -297,7 +307,9 @@ impl CdpController {
         let mut session = CdpBrowserSession::launch(&self.profile_dir, false).await?;
         session.send_cdp("Network.enable", json!({})).await?;
         session.send_cdp("Page.enable", json!({})).await?;
-        session.send_cdp("Page.navigate", json!({ "url": url })).await?;
+        session
+            .send_cdp("Page.navigate", json!({ "url": url }))
+            .await?;
 
         let ua_resp = session
             .send_cdp(

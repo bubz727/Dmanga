@@ -137,7 +137,8 @@ pub async fn handle_download(
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
-    let (manga_url, details) = resolve_manga_details(provider.as_ref(), &source.id, raw_url).await?;
+    let (manga_url, details) =
+        resolve_manga_details(provider.as_ref(), &source.id, raw_url).await?;
     let all_chapters = provider.chapters(&source.id, &manga_url).await?;
     let selected = select_chapters(&all_chapters, range, latest)?;
 
@@ -208,7 +209,9 @@ pub async fn handle_auth(store: &ExtensionStore, raw_url: &str) -> Result<()> {
     let cookies = Arc::new(CookieStore::load(&store.paths().cookies_dir()).await?);
     let cdp = CdpController::new(store.paths().root().join("browser-profile"), cookies);
     println!("Opening visible browser for {raw_url}...");
-    println!("Complete any Cloudflare verification in the browser window; Dmanga will save the cookies automatically.");
+    println!(
+        "Complete any Cloudflare verification in the browser window; Dmanga will save the cookies automatically."
+    );
     let solution = cdp.solve_cloudflare(raw_url, None).await?;
     println!(
         "Verification complete: saved {} cookie(s) (UA: {}).",
@@ -264,7 +267,10 @@ async fn ensure_extension_by_name(
     Ok(store.install(ext_name).await?)
 }
 
-fn pick_source<'a>(sources: &'a [SourceInfo], preferred_lang: Option<&str>) -> Result<&'a SourceInfo> {
+fn pick_source<'a>(
+    sources: &'a [SourceInfo],
+    preferred_lang: Option<&str>,
+) -> Result<&'a SourceInfo> {
     if let Some(lang) = preferred_lang {
         if let Some(found) = sources.iter().find(|s| s.lang.eq_ignore_ascii_case(lang)) {
             return Ok(found);

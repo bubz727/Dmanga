@@ -1,4 +1,5 @@
 mod state;
+mod theme;
 mod ui;
 mod worker;
 
@@ -132,6 +133,10 @@ fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool {
 
     match key.code {
         KeyCode::Char('q') => return true,
+        KeyCode::Char('t') => {
+            app.cycle_theme();
+            return false;
+        }
         KeyCode::Char('1') => {
             app.tab = ActiveTab::Browse;
             return false;
@@ -240,7 +245,10 @@ fn apply_chapter_range_selection(app: &mut AppState, spec: &str) {
         for idx in 0..n.min(detail.chapters.len()) {
             detail.checked_indices.insert(idx);
         }
-        app.status_line = format!("Selected latest {} chapter(s).", detail.checked_indices.len());
+        app.status_line = format!(
+            "Selected latest {} chapter(s).",
+            detail.checked_indices.len()
+        );
         return;
     }
 
@@ -265,56 +273,57 @@ fn apply_chapter_range_selection(app: &mut AppState, spec: &str) {
     }
 }
 
+/// Browse is a staged flow: the source picker (`BrowsePane::Sources`) is a popup over the
+/// results list (`BrowsePane::Results`); `s` or `Esc` reopens it, `Esc` closes it again.
 fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
-    match key.code {
-        KeyCode::Tab | KeyCode::Char('h') | KeyCode::Char('l') => {
-            app.browse_pane = match app.browse_pane {
-                BrowsePane::Sources => BrowsePane::Results,
-                BrowsePane::Results => BrowsePane::Sources,
-            };
-        }
-        KeyCode::Char('/') => {
-            app.input_mode = InputMode::SearchManga;
-        }
-        KeyCode::Char('j') | KeyCode::Down => match app.browse_pane {
-            BrowsePane::Sources => {
+    if app.browse_pane == BrowsePane::Sources {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('s') if app.active_source.is_some() => {
+                app.browse_pane = BrowsePane::Results;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
                 if !app.installed.is_empty() {
                     app.selected_installed_idx =
                         (app.selected_installed_idx + 1).min(app.installed.len() - 1);
                 }
             }
-            BrowsePane::Results => {
-                if !app.browse_results.is_empty() {
-                    app.selected_result_idx =
-                        (app.selected_result_idx + 1).min(app.browse_results.len() - 1);
-                }
-            }
-        },
-        KeyCode::Char('k') | KeyCode::Up => match app.browse_pane {
-            BrowsePane::Sources => {
+            KeyCode::Char('k') | KeyCode::Up => {
                 app.selected_installed_idx = app.selected_installed_idx.saturating_sub(1);
             }
-            BrowsePane::Results => {
-                app.selected_result_idx = app.selected_result_idx.saturating_sub(1);
-            }
-        },
-        KeyCode::Enter => match app.browse_pane {
-            BrowsePane::Sources => {
+            KeyCode::Enter => {
                 if let Some(ext) = app.installed.get(app.selected_installed_idx).cloned() {
                     app.busy = true;
                     worker.load_and_browse_popular(ext.package_name, ext.jar_path);
                 }
             }
-            BrowsePane::Results => {
-                if let (Some(src), Some(manga)) = (
-                    app.active_source.clone(),
-                    app.browse_results.get(app.selected_result_idx).cloned(),
-                ) {
-                    app.busy = true;
-                    worker.fetch_manga_detail(src, manga);
-                }
+            _ => {}
+        }
+        return;
+    }
+
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('s') => app.browse_pane = BrowsePane::Sources,
+        KeyCode::Char('/') => {
+            app.input_mode = InputMode::SearchManga;
+        }
+        KeyCode::Char('j') | KeyCode::Down => {
+            if !app.browse_results.is_empty() {
+                app.selected_result_idx =
+                    (app.selected_result_idx + 1).min(app.browse_results.len() - 1);
             }
-        },
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            app.selected_result_idx = app.selected_result_idx.saturating_sub(1);
+        }
+        KeyCode::Enter => {
+            if let (Some(src), Some(manga)) = (
+                app.active_source.clone(),
+                app.browse_results.get(app.selected_result_idx).cloned(),
+            ) {
+                app.busy = true;
+                worker.fetch_manga_detail(src, manga);
+            }
+        }
         KeyCode::Char('p') => {
             if let Some(src) = app.active_source.clone() {
                 app.busy = true;

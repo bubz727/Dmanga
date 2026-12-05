@@ -132,10 +132,7 @@ pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
 
         ExtAction::Remove { name } => {
             let removed = store.remove(&name).await?;
-            println!(
-                "Removed {} ({}).",
-                removed.name, removed.package_name
-            );
+            println!("Removed {} ({}).", removed.name, removed.package_name);
             Ok(())
         }
     }

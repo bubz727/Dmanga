@@ -256,7 +256,14 @@ impl ExtensionStore {
             .filter(|u| !u.trim().is_empty())
             .ok_or_else(|| DmangaError::MissingJarUrl(entry.package_name.clone()))?;
 
-        let bytes = self.http.get(jar_url).send().await?.error_for_status()?.bytes().await?;
+        let bytes = self
+            .http
+            .get(jar_url)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
         // JAR files are ZIP archives starting with magic bytes `PK\x03\x04`.
         if bytes.len() < 4 || &bytes[..4] != b"PK\x03\x04" {
             return Err(DmangaError::CorruptedArtifact(format!(

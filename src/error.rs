@@ -10,7 +10,10 @@ pub enum DmangaError {
     SidecarClosed,
 
     #[error("sidecar exceeded restart limit ({max_restarts} restarts within {window_secs}s)")]
-    SidecarRestartLimit { max_restarts: usize, window_secs: u64 },
+    SidecarRestartLimit {
+        max_restarts: usize,
+        window_secs: u64,
+    },
 
     #[error("IPC I/O error: {0}")]
     IpcIo(#[source] std::io::Error),

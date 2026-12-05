@@ -1,218 +1,499 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Cell, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState,
-    Tabs, Wrap,
+    Block, BorderType, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Padding, Paragraph,
+    Row, Table, TableState, Wrap,
 };
 
 use crate::model::MangaStatus;
 use crate::tui::state::{
-    ActiveTab, AppState, BrowseMode, BrowsePane, DetailView, InputMode, JobStatus,
+    ActiveTab, AppState, BrowseMode, BrowsePane, DetailView, DownloadJob, InputMode, JobStatus,
 };
+use crate::tui::theme::Theme;
 
-/// Renders the entire Dmanga interactive TUI frame.
+const SPINNER: [&str; 10] = [
+    "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
+    "\u{2807}", "\u{280f}",
+];
+const SELECT_SYMBOL: &str = "\u{258c} ";
+
+/// Renders the entire interactive TUI frame. All colors come from the active [`Theme`].
 pub fn render(frame: &mut Frame, app: &AppState) {
+    let t = app.theme();
+    frame.render_widget(Clear, frame.area());
+    frame.render_widget(Block::default().style(t.base()), frame.area());
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // Top header & tab bar
+            Constraint::Length(3), // Tab bar + underline + breadcrumb
             Constraint::Min(10),   // Main workspace
-            Constraint::Length(2), // Status line + keybindings
+            Constraint::Length(2), // Status line + key chips
         ])
         .split(frame.area());
 
-    render_header(frame, app, chunks[0]);
+    render_header(frame, app, &t, chunks[0]);
 
     match app.tab {
         ActiveTab::Browse => {
             if let Some(detail) = &app.detail {
-                render_detail_view(frame, app, detail, chunks[1]);
+                render_detail_view(frame, app, &t, detail, chunks[1]);
             } else {
-                render_browse_view(frame, app, chunks[1]);
+                render_browse_view(frame, app, &t, chunks[1]);
             }
         }
-        ActiveTab::Extensions => render_extensions_view(frame, app, chunks[1]),
-        ActiveTab::Downloads => render_downloads_view(frame, app, chunks[1]),
+        ActiveTab::Extensions => render_extensions_view(frame, app, &t, chunks[1]),
+        ActiveTab::Downloads => render_downloads_view(frame, app, &t, chunks[1]),
     }
 
-    render_footer(frame, app, chunks[2]);
+    render_footer(frame, app, &t, chunks[2]);
 }
 
-fn render_header(frame: &mut Frame, app: &AppState, area: Rect) {
-    let active_jobs = app.active_job_count();
-    let dl_title = if active_jobs > 0 {
-        format!("[3] Downloads ({active_jobs} active)")
-    } else {
-        format!("[3] Downloads ({})", app.jobs.len())
-    };
-    let titles = vec![
-        Line::from("[1] Browse"),
-        Line::from(format!("[2] Extensions ({})", app.installed.len())),
-        Line::from(dl_title),
+fn spinner(app: &AppState) -> &'static str {
+    SPINNER[(app.anim_ms() / 80) as usize % SPINNER.len()]
+}
+
+/// Builds a one-line animated bar: a bright head sweeping across a dim rail.
+fn shimmer_spans(t: &Theme, width: usize, ms: u128) -> Vec<Span<'static>> {
+    let span = width + 12;
+    let head = ((ms / 40) as usize % span) as isize - 6;
+    (0..width)
+        .map(|i| {
+            let d = (i as isize - head).abs();
+            if d <= 1 {
+                Span::styled("\u{2501}", Style::default().fg(t.accent_alt))
+            } else if d <= 4 {
+                Span::styled("\u{2501}", Style::default().fg(t.accent))
+            } else {
+                Span::styled("\u{2500}", Style::default().fg(t.surface))
+            }
+        })
+        .collect()
+}
+
+fn panel<'a>(t: &Theme, title: Line<'a>, focused: bool) -> Block<'a> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(t.border(focused))
+        .title(title)
+        .padding(Padding::horizontal(1))
+        .style(t.base())
+}
+
+fn title_line<'a>(t: &Theme, text: impl Into<String>, focused: bool) -> Line<'a> {
+    let style = if focused { t.heading() } else { t.dim() };
+    Line::from(Span::styled(format!(" {} ", text.into()), style))
+}
+
+fn chip<'a>(t: &Theme, text: impl Into<String>, color: ratatui::style::Color) -> Span<'a> {
+    Span::styled(
+        format!(" {} ", text.into()),
+        Style::default().fg(color).bg(t.surface),
+    )
+}
+
+/// Centered loading indicator: spinner, message, and a sweeping bar.
+fn render_loading(
+    frame: &mut Frame,
+    app: &AppState,
+    t: &Theme,
+    area: Rect,
+    title: Line<'_>,
+    message: &str,
+) {
+    let block = panel(t, title, true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.height < 3 || inner.width < 12 {
+        return;
+    }
+    let bar_width = (inner.width as usize).saturating_sub(8).clamp(8, 40);
+    let top = inner.y + (inner.height - 3) / 2;
+    let rect = Rect::new(inner.x, top, inner.width, 3);
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(spinner(app), Style::default().fg(t.accent_alt)),
+            Span::raw("  "),
+            Span::styled(message.to_string(), t.base()),
+        ]),
+        Line::from(""),
+        Line::from(shimmer_spans(t, bar_width, app.anim_ms())),
     ];
-    let selected = match app.tab {
-        ActiveTab::Browse => 0,
-        ActiveTab::Extensions => 1,
-        ActiveTab::Downloads => 2,
-    };
-
-    let busy_badge = if app.busy { " [WORKING]" } else { "" };
-    let tabs = Tabs::new(titles)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" DMANGA v2{busy_badge} ")),
-        )
-        .select(selected)
-        .style(Style::default().fg(Color::Gray))
-        .highlight_style(
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        );
-    frame.render_widget(tabs, area);
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), rect);
 }
 
-fn render_browse_view(frame: &mut Frame, app: &AppState, area: Rect) {
-    let panes = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(28), Constraint::Percentage(72)])
+fn render_empty(frame: &mut Frame, t: &Theme, area: Rect, title: Line<'_>, lines: Vec<Line<'_>>) {
+    let block = panel(t, title, false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let height = (lines.len() as u16).min(inner.height);
+    if height == 0 {
+        return;
+    }
+    let top = inner.y + (inner.height - height) / 2;
+    let rect = Rect::new(inner.x, top, inner.width, height);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        rect,
+    );
+}
+
+fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
         .split(area);
 
-    // Left pane: Installed sources
-    let left_border = if app.browse_pane == BrowsePane::Sources {
-        Style::default().fg(Color::Cyan)
+    let active_jobs = app.active_job_count();
+    let download_badge = if active_jobs > 0 {
+        Some(format!("{active_jobs} active"))
+    } else if !app.jobs.is_empty() {
+        Some(app.jobs.len().to_string())
     } else {
-        Style::default().fg(Color::DarkGray)
+        None
     };
+    let tabs: [(&str, Option<String>, ActiveTab); 3] = [
+        ("Browse", None, ActiveTab::Browse),
+        (
+            "Extensions",
+            Some(app.installed.len().to_string()),
+            ActiveTab::Extensions,
+        ),
+        ("Downloads", download_badge, ActiveTab::Downloads),
+    ];
+
+    let mut spans: Vec<Span> = vec![Span::raw(" ")];
+    // Underline cells mirror the tab text widths so the active tab gets a heavy rule.
+    let mut rule: Vec<(usize, bool)> = vec![(1, false)];
+    for (i, (label, badge, tab)) in tabs.iter().enumerate() {
+        let active = *tab == app.tab;
+        let label_style = if active {
+            t.heading()
+        } else {
+            Style::default().fg(t.fg)
+        };
+        let num_style = if active { t.heading() } else { t.dim() };
+        let mut width = 0usize;
+        let mut push = |s: Span<'static>| {
+            width += s.content.chars().count();
+            spans.push(s);
+        };
+        push(Span::raw(" "));
+        push(Span::styled(format!("{}", i + 1), num_style));
+        push(Span::raw(" "));
+        push(Span::styled((*label).to_string(), label_style));
+        if let Some(b) = badge {
+            push(Span::styled(
+                format!(" ({b})"),
+                Style::default().fg(if active_jobs > 0 && *tab == ActiveTab::Downloads {
+                    t.accent_alt
+                } else {
+                    t.muted
+                }),
+            ));
+        }
+        push(Span::raw(" "));
+        rule.push((width, active));
+        spans.push(Span::raw(" "));
+        rule.push((1, false));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(t.base()), rows[0]);
+
+    let mut right: Vec<Span> = Vec::new();
+    if app.busy {
+        right.push(Span::styled(
+            format!("{} working", spinner(app)),
+            Style::default().fg(t.accent_alt),
+        ));
+        right.push(Span::raw("   "));
+    }
+    right.push(Span::styled("t ", Style::default().fg(t.accent)));
+    right.push(Span::styled(format!("{} ", t.name), t.dim()));
+    frame.render_widget(
+        Paragraph::new(Line::from(right)).alignment(Alignment::Right),
+        rows[0],
+    );
+
+    let width = area.width as usize;
+    let mut cells: Vec<Span> = Vec::with_capacity(width);
+    for (len, active) in &rule {
+        for _ in 0..*len {
+            cells.push(if *active {
+                Span::styled("\u{2501}", Style::default().fg(t.accent))
+            } else {
+                Span::styled("\u{2500}", Style::default().fg(t.surface))
+            });
+        }
+    }
+    cells.resize(
+        width,
+        Span::styled("\u{2500}", Style::default().fg(t.surface)),
+    );
+    cells.truncate(width);
+    if app.busy {
+        let sweep = shimmer_spans(t, width, app.anim_ms());
+        for (cell, sweep_cell) in cells.iter_mut().zip(sweep) {
+            if sweep_cell.style.fg != Some(t.surface) {
+                *cell = sweep_cell;
+            }
+        }
+    }
+    frame.render_widget(Paragraph::new(Line::from(cells)).style(t.base()), rows[1]);
+    frame.render_widget(Paragraph::new(breadcrumb(app, t)).style(t.base()), rows[2]);
+}
+
+/// Location trail under the tab bar, e.g. `Browse > MangaDex (en) > Popular > Title`.
+/// The last segment is the current screen and is highlighted.
+fn breadcrumb(app: &AppState, t: &Theme) -> Line<'static> {
+    let mut parts: Vec<String> = Vec::new();
+    match app.tab {
+        ActiveTab::Browse => {
+            parts.push("Browse".to_string());
+            if app.browse_pane == BrowsePane::Sources && app.detail.is_none() {
+                parts.push("Choose source".to_string());
+            } else {
+                if let Some(src) = &app.active_source {
+                    parts.push(format!("{} ({})", src.name, src.lang));
+                }
+                parts.push(match app.browse_mode {
+                    BrowseMode::Popular => "Popular".to_string(),
+                    BrowseMode::Latest => "Latest".to_string(),
+                    BrowseMode::Search => format!("Search \"{}\"", app.search_input.trim()),
+                });
+                if let Some(detail) = &app.detail {
+                    parts.push(detail.manga.title.clone());
+                }
+            }
+        }
+        ActiveTab::Extensions => {
+            parts.push("Extensions".to_string());
+            parts.push(format!(
+                "{} / {}",
+                app.active_lang_filter(),
+                app.ext_filter_mode.label()
+            ));
+        }
+        ActiveTab::Downloads => {
+            parts.push("Downloads".to_string());
+            if let Some(job) = app.jobs.get(app.selected_job_idx) {
+                parts.push(job.manga_title.clone());
+            }
+        }
+    }
+    let last = parts.len().saturating_sub(1);
+    let mut spans = vec![Span::raw(" ")];
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" > ", Style::default().fg(t.surface)));
+        }
+        let style = if i == last { t.heading() } else { t.dim() };
+        spans.push(Span::styled(part, style));
+    }
+    Line::from(spans)
+}
+
+fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+    let right_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(5)])
+        .split(area);
+
+    let searching = app.input_mode == InputMode::SearchManga;
+    let search_content = if searching {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(t.accent)),
+            Span::raw(app.search_input.clone()),
+            Span::styled("\u{2588}", Style::default().fg(t.accent_alt)),
+        ])
+    } else if app.search_input.is_empty() {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(t.accent)),
+            Span::styled("search the active source", t.dim()),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(t.accent)),
+            Span::raw(app.search_input.clone()),
+        ])
+    };
+    let search_box = Paragraph::new(search_content).block(panel(
+        t,
+        title_line(t, "Search", searching),
+        searching,
+    ));
+    frame.render_widget(search_box, right_chunks[0]);
+
+    let results_focused = app.browse_pane == BrowsePane::Results;
+    let mode_pills = |mode: BrowseMode, label: &'static str| -> Span<'static> {
+        if app.browse_mode == mode {
+            Span::styled(
+                format!(" {label} "),
+                Style::default()
+                    .fg(t.bg)
+                    .bg(t.accent)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::styled(format!(" {label} "), t.dim())
+        }
+    };
+    let src_label = app
+        .active_source
+        .as_ref()
+        .map(|s| format!("{} ({})", s.name, s.lang))
+        .unwrap_or_else(|| "no source".to_string());
+    let mut title_spans = vec![
+        Span::raw(" "),
+        mode_pills(BrowseMode::Popular, "Popular"),
+        mode_pills(BrowseMode::Latest, "Latest"),
+        mode_pills(BrowseMode::Search, "Search"),
+        Span::styled(format!("  {src_label}  page {}", app.browse_page), t.dim()),
+    ];
+    if app.browse_has_next {
+        title_spans.push(Span::styled("  n: next ", Style::default().fg(t.accent)));
+    } else {
+        title_spans.push(Span::raw(" "));
+    }
+    let results_title = Line::from(title_spans);
+
+    if app.busy && !app.installed.is_empty() {
+        render_loading(
+            frame,
+            app,
+            t,
+            right_chunks[1],
+            results_title,
+            &app.status_line,
+        );
+    } else if app.browse_results.is_empty() {
+        render_empty(
+            frame,
+            t,
+            right_chunks[1],
+            results_title,
+            vec![
+                Line::from(Span::styled("Nothing to show yet", t.heading())),
+                Line::from(""),
+                Line::from(Span::styled(
+                    "Pick a source from the list and press Enter to load popular manga.",
+                    t.dim(),
+                )),
+            ],
+        );
+    } else {
+        let items: Vec<ListItem> = app
+            .browse_results
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{:>3}  ", i + 1), t.dim()),
+                    Span::raw(m.title.clone()),
+                ]))
+            })
+            .collect();
+        let list = List::new(items)
+            .block(panel(t, results_title, results_focused))
+            .highlight_style(t.selected())
+            .highlight_symbol(SELECT_SYMBOL);
+        let mut state = ListState::default().with_selected(Some(app.selected_result_idx));
+        frame.render_stateful_widget(list, right_chunks[1], &mut state);
+    }
+
+    if app.browse_pane == BrowsePane::Sources {
+        render_source_picker(frame, app, t, area);
+    }
+}
+
+/// Returns a rectangle centered in `area` covering the given percentages of its size.
+fn centered_rect(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
+    let width = area.width * percent_x / 100;
+    let height = area.height * percent_y / 100;
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+fn render_source_picker(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+    let popup = centered_rect(area, 56, 60);
+    frame.render_widget(Clear, popup);
+    let sources_title = title_line(t, format!("Switch source ({})", app.installed.len()), true);
 
     if app.installed.is_empty() {
-        let empty = Paragraph::new(
-            "No extensions installed yet.\n\nPress [2] to open Extensions,\nsearch and press Enter to install.",
-        )
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(left_border)
-                .title(" Installed Sources "),
-        )
-        .wrap(Wrap { trim: true });
-        frame.render_widget(empty, panes[0]);
+        if app.busy {
+            render_loading(frame, app, t, popup, sources_title, "Loading catalog");
+        } else {
+            render_empty(
+                frame,
+                t,
+                popup,
+                sources_title,
+                vec![
+                    Line::from(Span::styled("No extensions installed", t.heading())),
+                    Line::from(""),
+                    Line::from(Span::styled(
+                        "Press 2, pick an extension and press Enter to install it.",
+                        t.dim(),
+                    )),
+                ],
+            );
+        }
     } else {
         let items: Vec<ListItem> = app
             .installed
             .iter()
             .map(|ext| {
                 let is_active = app.active_pkg.as_deref() == Some(ext.package_name.as_str());
-                let marker = if is_active { "* " } else { "  " };
-                ListItem::new(format!("{marker}{} (v{})", ext.name, ext.version_name))
+                let marker = if is_active {
+                    Span::styled("\u{25cf} ", Style::default().fg(t.success))
+                } else {
+                    Span::styled("\u{25cb} ", t.dim())
+                };
+                ListItem::new(Line::from(vec![
+                    marker,
+                    Span::raw(ext.name.clone()),
+                    Span::styled(format!("  v{}", ext.version_name), t.dim()),
+                ]))
             })
             .collect();
-
         let list = List::new(items)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(left_border)
-                    .title(" Installed Sources "),
-            )
-            .highlight_style(
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+            .block(panel(t, sources_title, true))
+            .highlight_style(t.selected())
+            .highlight_symbol(SELECT_SYMBOL);
         let mut state = ListState::default().with_selected(Some(app.selected_installed_idx));
-        frame.render_stateful_widget(list, panes[0], &mut state);
-    }
-
-    // Right pane: Search bar + Manga results
-    let right_chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(5)])
-        .split(panes[1]);
-
-    let search_border = if app.input_mode == InputMode::SearchManga {
-        Style::default().fg(Color::Yellow)
-    } else {
-        Style::default().fg(Color::DarkGray)
-    };
-    let cursor = if app.input_mode == InputMode::SearchManga {
-        "_"
-    } else {
-        ""
-    };
-    let search_box = Paragraph::new(format!("{}{cursor}", app.search_input)).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(search_border)
-            .title(" Search (press '/' to type, Enter to submit) "),
-    );
-    frame.render_widget(search_box, right_chunks[0]);
-
-    let right_border = if app.browse_pane == BrowsePane::Results {
-        Style::default().fg(Color::Cyan)
-    } else {
-        Style::default().fg(Color::DarkGray)
-    };
-    let mode_label = match app.browse_mode {
-        BrowseMode::Popular => "Popular",
-        BrowseMode::Latest => "Latest",
-        BrowseMode::Search => "Search",
-    };
-    let src_label = app
-        .active_source
-        .as_ref()
-        .map(|s| format!("{} ({})", s.name, s.lang))
-        .unwrap_or_else(|| "None".to_string());
-    let title = format!(
-        " {mode_label} | {src_label} | Page {} {} ",
-        app.browse_page,
-        if app.browse_has_next { "[n: next]" } else { "" }
-    );
-
-    if app.browse_results.is_empty() {
-        let placeholder = Paragraph::new(
-            "Select an installed extension on the left and press Enter to load Popular manga.",
-        )
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(right_border)
-                .title(title),
-        )
-        .wrap(Wrap { trim: true });
-        frame.render_widget(placeholder, right_chunks[1]);
-    } else {
-        let items: Vec<ListItem> = app
-            .browse_results
-            .iter()
-            .enumerate()
-            .map(|(i, m)| ListItem::new(format!("{:>2}. {}", i + 1, m.title)))
-            .collect();
-        let list = List::new(items)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(right_border)
-                    .title(title),
-            )
-            .highlight_style(
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
-        let mut state = ListState::default().with_selected(Some(app.selected_result_idx));
-        frame.render_stateful_widget(list, right_chunks[1], &mut state);
+        frame.render_stateful_widget(list, popup, &mut state);
     }
 }
 
-fn render_detail_view(frame: &mut Frame, app: &AppState, detail: &DetailView, area: Rect) {
+fn status_color(t: &Theme, status: MangaStatus) -> ratatui::style::Color {
+    match status {
+        MangaStatus::Ongoing => t.success,
+        MangaStatus::Completed | MangaStatus::PublishingFinished => t.accent,
+        MangaStatus::OnHiatus => t.warning,
+        MangaStatus::Cancelled => t.error,
+        _ => t.muted,
+    }
+}
+
+fn render_detail_view(
+    frame: &mut Frame,
+    app: &AppState,
+    t: &Theme,
+    detail: &DetailView,
+    area: Rect,
+) {
     let constraints = if app.input_mode == InputMode::ChapterRange {
         vec![
             Constraint::Length(10),
@@ -227,50 +508,37 @@ fn render_detail_view(frame: &mut Frame, app: &AppState, detail: &DetailView, ar
         .constraints(constraints)
         .split(area);
 
-    // Top metadata card
-    let status_style = match detail.manga.status {
-        MangaStatus::Ongoing => Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
-        MangaStatus::Completed | MangaStatus::PublishingFinished => {
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-        }
-        MangaStatus::OnHiatus => Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD),
-        MangaStatus::Cancelled => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-        _ => Style::default().fg(Color::Gray),
-    };
-
-    let genres = if detail.manga.genres.is_empty() {
-        "-".to_string()
+    let badge_color = status_color(t, detail.manga.status);
+    let mut genre_spans: Vec<Span> = vec![Span::styled("Genres  ", t.dim())];
+    if detail.manga.genres.is_empty() {
+        genre_spans.push(Span::styled("-", t.dim()));
     } else {
-        detail
-            .manga
-            .genres
-            .iter()
-            .map(|g| format!("[{g}]"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+        for g in &detail.manga.genres {
+            genre_spans.push(chip(t, g.clone(), t.accent_alt));
+            genre_spans.push(Span::raw(" "));
+        }
+    }
 
     let meta_lines = vec![
         Line::from(vec![
-            Span::styled("Status : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(detail.manga.status.to_string(), status_style),
-            Span::raw("   "),
-            Span::styled("Source : ", Style::default().fg(Color::DarkGray)),
+            Span::styled("Status  ", t.dim()),
+            Span::styled(
+                format!(" {} ", detail.manga.status),
+                Style::default()
+                    .fg(t.bg)
+                    .bg(badge_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("   Source  ", t.dim()),
             Span::raw(format!("{} ({})", detail.source.name, detail.source.lang)),
         ]),
         Line::from(vec![
-            Span::styled("Author : ", Style::default().fg(Color::DarkGray)),
-            Span::raw(detail.manga.author.as_deref().unwrap_or("-")),
-            Span::raw("   "),
-            Span::styled("Artist : ", Style::default().fg(Color::DarkGray)),
-            Span::raw(detail.manga.artist.as_deref().unwrap_or("-")),
+            Span::styled("Author  ", t.dim()),
+            Span::raw(detail.manga.author.as_deref().unwrap_or("-").to_string()),
+            Span::styled("   Artist  ", t.dim()),
+            Span::raw(detail.manga.artist.as_deref().unwrap_or("-").to_string()),
         ]),
-        Line::from(vec![
-            Span::styled("Genres : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(genres, Style::default().fg(Color::Yellow)),
-        ]),
+        Line::from(genre_spans),
         Line::from(""),
         Line::from(
             detail
@@ -282,121 +550,138 @@ fn render_detail_view(frame: &mut Frame, app: &AppState, detail: &DetailView, ar
         ),
     ];
 
+    let title = Line::from(vec![
+        Span::styled(" esc ", Style::default().fg(t.accent).bg(t.surface)),
+        Span::styled(format!(" {} ", detail.manga.title), t.heading()),
+    ]);
     let meta = Paragraph::new(meta_lines)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(format!(" < Esc | {} (J/K: scroll synopsis) ", detail.manga.title)),
-        )
+        .block(panel(t, title, true))
         .wrap(Wrap { trim: true })
         .scroll((detail.synopsis_scroll, 0));
     frame.render_widget(meta, chunks[0]);
 
     let chapters_area = if app.input_mode == InputMode::ChapterRange {
-        let range_box = Paragraph::new(format!("{}_", app.range_input)).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Yellow))
-                .title(" Chapter Range (e.g. '1-10', '1,5,10-15', 'latest 5' | Enter to apply, Esc to cancel) "),
-        );
+        let range_box = Paragraph::new(Line::from(vec![
+            Span::styled("range ", Style::default().fg(t.accent)),
+            Span::raw(app.range_input.clone()),
+            Span::styled("\u{2588}", Style::default().fg(t.accent_alt)),
+        ]))
+        .block(panel(
+            t,
+            title_line(t, "Range: 1-10, 1,5,10-15, latest 5", true),
+            true,
+        ));
         frame.render_widget(range_box, chunks[1]);
         chunks[2]
     } else {
         chunks[1]
     };
 
-    let ch_title = format!(
-        " Chapters ({} total | {} selected) [Space: toggle | a: all | r: range | d: download] ",
-        detail.chapters.len(),
-        detail.checked_indices.len()
-    );
+    let ch_title = Line::from(vec![
+        Span::styled(" Chapters ", t.heading()),
+        Span::styled(
+            format!(
+                "{} total  {} selected ",
+                detail.chapters.len(),
+                detail.checked_indices.len()
+            ),
+            t.dim(),
+        ),
+    ]);
 
     let items: Vec<ListItem> = detail
         .chapters
         .iter()
         .enumerate()
         .map(|(idx, ch)| {
-            let mark = if detail.checked_indices.contains(&idx) {
-                "[x]"
+            let checked = detail.checked_indices.contains(&idx);
+            let mark = if checked {
+                Span::styled("[x] ", Style::default().fg(t.success))
             } else {
-                "[ ]"
+                Span::styled("[ ] ", t.dim())
             };
-            let scan = ch.scanlator.as_deref().unwrap_or("-");
-            ListItem::new(format!("{mark} {}  | {scan}", ch.name))
+            let mut spans = vec![mark, Span::raw(ch.name.clone())];
+            if let Some(scan) = ch.scanlator.as_deref() {
+                spans.push(Span::styled(format!("   {scan}"), t.dim()));
+            }
+            ListItem::new(Line::from(spans))
         })
         .collect();
 
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(ch_title))
-        .highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("> ");
+        .block(panel(
+            t,
+            ch_title,
+            !matches!(app.input_mode, InputMode::ChapterRange),
+        ))
+        .highlight_style(t.selected())
+        .highlight_symbol(SELECT_SYMBOL);
     let mut state = ListState::default().with_selected(Some(detail.selected_chapter_idx));
     frame.render_stateful_widget(list, chapters_area, &mut state);
 }
 
-fn render_extensions_view(frame: &mut Frame, app: &AppState, area: Rect) {
+fn render_extensions_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Min(6)])
         .split(area);
 
-    let filter_border = if app.input_mode == InputMode::FilterExtensions {
-        Style::default().fg(Color::Yellow)
+    let filtering = app.input_mode == InputMode::FilterExtensions;
+    let mut filter_spans = vec![Span::styled("/ ", Style::default().fg(t.accent))];
+    if filtering {
+        filter_spans.push(Span::raw(app.ext_filter_input.clone()));
+        filter_spans.push(Span::styled("\u{2588}", Style::default().fg(t.accent_alt)));
+    } else if app.ext_filter_input.is_empty() {
+        filter_spans.push(Span::styled("filter by name or package", t.dim()));
     } else {
-        Style::default().fg(Color::DarkGray)
-    };
-    let cursor = if app.input_mode == InputMode::FilterExtensions {
-        "_"
-    } else {
-        ""
-    };
-    let filter_bar = Paragraph::new(format!(
-        "Filter: {}{cursor}   |   Lang [l]: {}   |   View [f]: {}",
-        app.ext_filter_input,
-        app.active_lang_filter(),
-        app.ext_filter_mode.label()
-    ))
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(filter_border)
-            .title(" Extensions Catalog [/ filter | Enter/i install | u update | U update all | x remove | R sync] "),
-    );
+        filter_spans.push(Span::raw(app.ext_filter_input.clone()));
+    }
+    filter_spans.push(Span::raw("   "));
+    filter_spans.push(Span::styled("l ", Style::default().fg(t.accent)));
+    filter_spans.push(chip(t, app.active_lang_filter(), t.fg));
+    filter_spans.push(Span::raw("  "));
+    filter_spans.push(Span::styled("f ", Style::default().fg(t.accent)));
+    filter_spans.push(chip(t, app.ext_filter_mode.label(), t.fg));
+    let filter_bar = Paragraph::new(Line::from(filter_spans)).block(panel(
+        t,
+        title_line(t, "Filter", filtering),
+        filtering,
+    ));
     frame.render_widget(filter_bar, chunks[0]);
 
     let filtered = app.filtered_extensions();
+    let table_title = Line::from(vec![
+        Span::styled(" Catalog ", t.heading()),
+        Span::styled(format!("{} matching ", filtered.len()), t.dim()),
+    ]);
+
+    if app.catalog.is_empty() && app.busy {
+        render_loading(frame, app, t, chunks[1], table_title, &app.status_line);
+        return;
+    }
+
     let rows: Vec<Row> = filtered
         .iter()
         .map(|ext| {
             let status_cell = match app.find_installed(&ext.package_name) {
                 Some(inst) if ext.version_code_num() > inst.version_code => {
-                    Cell::from("update").style(Style::default().fg(Color::Yellow))
+                    Cell::from("\u{25cf} update").style(Style::default().fg(t.warning))
                 }
-                Some(_) => Cell::from("installed").style(Style::default().fg(Color::Green)),
-                None => Cell::from("available").style(Style::default().fg(Color::DarkGray)),
+                Some(_) => Cell::from("\u{25cf} installed").style(Style::default().fg(t.success)),
+                None => Cell::from("\u{25cb} available").style(t.dim()),
             };
             Row::new(vec![
                 Cell::from(ext.name.clone()),
-                Cell::from(ext.version_name.clone()),
-                Cell::from(ext.languages().join(",")),
+                Cell::from(ext.version_name.clone()).style(t.dim()),
+                Cell::from(ext.languages().join(",")).style(Style::default().fg(t.accent_alt)),
                 status_cell,
-                Cell::from(ext.package_name.clone()),
+                Cell::from(ext.package_name.clone()).style(t.dim()),
             ])
         })
         .collect();
 
     let header = Row::new(vec!["Name", "Version", "Langs", "Status", "Package"])
-        .style(
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )
+        .style(t.heading())
         .bottom_margin(1);
 
     let table = Table::new(
@@ -405,23 +690,14 @@ fn render_extensions_view(frame: &mut Frame, app: &AppState, area: Rect) {
             Constraint::Percentage(24),
             Constraint::Length(10),
             Constraint::Length(12),
-            Constraint::Length(11),
-            Constraint::Percentage(43),
+            Constraint::Length(13),
+            Constraint::Percentage(40),
         ],
     )
     .header(header)
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" Matching Extensions: {} ", filtered.len())),
-    )
-    .row_highlight_style(
-        Style::default()
-            .bg(Color::DarkGray)
-            .fg(Color::White)
-            .add_modifier(Modifier::BOLD),
-    )
-    .highlight_symbol("> ");
+    .block(panel(t, table_title, !filtering))
+    .row_highlight_style(t.selected())
+    .highlight_symbol(SELECT_SYMBOL);
 
     let mut state = TableState::default().with_selected(if filtered.is_empty() {
         None
@@ -431,115 +707,246 @@ fn render_extensions_view(frame: &mut Frame, app: &AppState, area: Rect) {
     frame.render_stateful_widget(table, chunks[1], &mut state);
 }
 
-fn render_downloads_view(frame: &mut Frame, app: &AppState, area: Rect) {
+fn job_ratio(job: &DownloadJob) -> f64 {
+    if job.total_pages > 0 {
+        (job.done_pages as f64 / job.total_pages as f64).clamp(0.0, 1.0)
+    } else if matches!(job.status, JobStatus::Done) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn job_color(t: &Theme, status: &JobStatus) -> ratatui::style::Color {
+    match status {
+        JobStatus::Queued => t.muted,
+        JobStatus::FetchingPages => t.accent_alt,
+        JobStatus::Downloading => t.accent,
+        JobStatus::Done => t.success,
+        JobStatus::Failed(_) => t.error,
+    }
+}
+
+fn mini_bar(t: &Theme, job: &DownloadJob, width: usize) -> Line<'static> {
+    let filled = (job_ratio(job) * width as f64).round() as usize;
+    Line::from(vec![
+        Span::styled(
+            "\u{2588}".repeat(filled.min(width)),
+            Style::default().fg(job_color(t, &job.status)),
+        ),
+        Span::styled(
+            "\u{2591}".repeat(width.saturating_sub(filled)),
+            Style::default().fg(t.surface),
+        ),
+    ])
+}
+
+fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     if app.jobs.is_empty() {
-        let empty = Paragraph::new(
-            "Download queue is empty.\n\nGo to [1] Browse, open a manga, select chapters with Space/r, and press 'd' to download.",
-        )
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Download Queue "),
-        )
-        .wrap(Wrap { trim: true });
-        frame.render_widget(empty, area);
+        render_empty(
+            frame,
+            t,
+            area,
+            title_line(t, "Download Queue", false),
+            vec![
+                Line::from(Span::styled("Queue is empty", t.heading())),
+                Line::from(""),
+                Line::from(Span::styled(
+                    "Open a manga in Browse, select chapters with Space or r, then press d.",
+                    t.dim(),
+                )),
+            ],
+        );
         return;
     }
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(6), Constraint::Length(5)])
+        .constraints([Constraint::Min(6), Constraint::Length(3)])
         .split(area);
 
-    let items: Vec<ListItem> = app
+    let rows: Vec<Row> = app
         .jobs
         .iter()
         .map(|job| {
-            let status_str = match &job.status {
-                JobStatus::Queued => "QUEUED".to_string(),
-                JobStatus::FetchingPages => "FETCHING PAGES".to_string(),
-                JobStatus::Downloading => {
-                    format!("DOWNLOADING {}/{}", job.done_pages, job.total_pages)
-                }
-                JobStatus::Done => format!(
-                    "DONE ({}/{} ok, {} skipped, {} failed)",
-                    job.done_pages, job.total_pages, job.skipped_pages, job.failed_pages
+            let color = job_color(t, &job.status);
+            let (label, detail) = match &job.status {
+                JobStatus::Queued => (format!("{} queued", "\u{25cb}"), String::new()),
+                JobStatus::FetchingPages => (format!("{} fetching", spinner(app)), String::new()),
+                JobStatus::Downloading => (
+                    format!("{} downloading", spinner(app)),
+                    format!("{}/{}", job.done_pages, job.total_pages),
                 ),
-                JobStatus::Failed(err) => format!("FAILED: {err}"),
+                JobStatus::Done => (
+                    "\u{25cf} done".to_string(),
+                    format!(
+                        "{} ok, {} skipped, {} failed",
+                        job.done_pages.saturating_sub(job.skipped_pages),
+                        job.skipped_pages,
+                        job.failed_pages
+                    ),
+                ),
+                JobStatus::Failed(err) => ("\u{25cf} failed".to_string(), err.clone()),
             };
-            ListItem::new(format!(
-                "[#{}] {} - {} | {}",
-                job.id, job.manga_title, job.chapter_name, status_str
-            ))
+            Row::new(vec![
+                Cell::from(format!("#{}", job.id)).style(t.dim()),
+                Cell::from(Line::from(vec![
+                    Span::raw(job.manga_title.clone()),
+                    Span::styled(format!("  {}", job.chapter_name), t.dim()),
+                ])),
+                Cell::from(mini_bar(t, job, 16)),
+                Cell::from(label).style(Style::default().fg(color)),
+                Cell::from(detail).style(t.dim()),
+            ])
         })
         .collect();
 
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" Download Queue ({} jobs) ", app.jobs.len())),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("> ");
-    let mut state = ListState::default().with_selected(Some(app.selected_job_idx));
-    frame.render_stateful_widget(list, chunks[0], &mut state);
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(5),
+            Constraint::Percentage(36),
+            Constraint::Length(18),
+            Constraint::Length(15),
+            Constraint::Min(10),
+        ],
+    )
+    .block(panel(
+        t,
+        Line::from(vec![
+            Span::styled(" Download Queue ", t.heading()),
+            Span::styled(
+                format!(
+                    "{} jobs, {} active ",
+                    app.jobs.len(),
+                    app.active_job_count()
+                ),
+                t.dim(),
+            ),
+        ]),
+        true,
+    ))
+    .row_highlight_style(t.selected())
+    .highlight_symbol(SELECT_SYMBOL);
+    let mut state = TableState::default().with_selected(Some(app.selected_job_idx));
+    frame.render_stateful_widget(table, chunks[0], &mut state);
 
     if let Some(selected) = app.jobs.get(app.selected_job_idx) {
-        let ratio = if selected.total_pages > 0 {
-            (selected.done_pages as f64 / selected.total_pages as f64).clamp(0.0, 1.0)
-        } else if matches!(selected.status, JobStatus::Done) {
-            1.0
-        } else {
-            0.0
-        };
+        let color = job_color(t, &selected.status);
         let label = format!(
-            "{}/{} pages -> {}",
+            "{}/{} pages  {}",
             selected.done_pages,
             selected.total_pages,
             selected.output_dir.display()
         );
         let gauge = Gauge::default()
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(format!(" {} - {} ", selected.manga_title, selected.chapter_name)),
-            )
-            .gauge_style(Style::default().fg(Color::Cyan))
-            .ratio(ratio)
-            .label(label);
+            .block(panel(
+                t,
+                Line::from(Span::styled(
+                    format!(" {} - {} ", selected.manga_title, selected.chapter_name),
+                    Style::default().fg(color),
+                )),
+                false,
+            ))
+            .gauge_style(Style::default().fg(color).bg(t.surface))
+            .use_unicode(true)
+            .ratio(job_ratio(selected))
+            .label(Span::styled(label, Style::default().fg(t.fg)));
         frame.render_widget(gauge, chunks[1]);
     }
 }
 
-fn render_footer(frame: &mut Frame, app: &AppState, area: Rect) {
-    let hint = match app.tab {
-        ActiveTab::Browse if app.detail.is_some() => {
-            "j/k: chapter | Space: select | a: all | r: range | d: download | J/K: synopsis | Esc: back | q: quit"
-        }
-        ActiveTab::Browse => {
-            "1/2/3: tabs | Tab: switch pane | j/k: move | Enter: open | /: search | p: popular | L: latest | n/b: page | q: quit"
-        }
-        ActiveTab::Extensions => {
-            "1/2/3: tabs | j/k: move | /: filter | l: lang | f: status | Enter/i: install | u/U: update | x: remove | R: sync | q: quit"
-        }
-        ActiveTab::Downloads => "1/2/3: tabs | j/k: select job | q: quit",
+/// Key hints shown as chips in the footer: `(key, description)`.
+fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
+    if app.input_mode != InputMode::Normal {
+        return &[("Enter", "apply"), ("Esc", "cancel")];
+    }
+    if app.tab == ActiveTab::Browse
+        && app.detail.is_none()
+        && app.browse_pane == BrowsePane::Sources
+    {
+        return &[("j/k", "move"), ("Enter", "open source"), ("Esc", "close")];
+    }
+    match app.tab {
+        ActiveTab::Browse if app.detail.is_some() => &[
+            ("j/k", "move"),
+            ("Space", "select"),
+            ("a", "all"),
+            ("r", "range"),
+            ("d", "download"),
+            ("J/K", "synopsis"),
+            ("Esc", "back"),
+            ("t", "theme"),
+            ("q", "quit"),
+        ],
+        ActiveTab::Browse => &[
+            ("1-3", "tabs"),
+            ("s", "source"),
+            ("j/k", "move"),
+            ("Enter", "open"),
+            ("/", "search"),
+            ("p", "popular"),
+            ("L", "latest"),
+            ("n/b", "page"),
+            ("t", "theme"),
+            ("q", "quit"),
+        ],
+        ActiveTab::Extensions => &[
+            ("1-3", "tabs"),
+            ("j/k", "move"),
+            ("/", "filter"),
+            ("l", "lang"),
+            ("f", "view"),
+            ("Enter", "install"),
+            ("u/U", "update"),
+            ("x", "remove"),
+            ("R", "sync"),
+            ("t", "theme"),
+            ("q", "quit"),
+        ],
+        ActiveTab::Downloads => &[
+            ("1-3", "tabs"),
+            ("j/k", "select"),
+            ("t", "theme"),
+            ("q", "quit"),
+        ],
+    }
+}
+
+fn render_footer(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+    let is_error = app.status_line.starts_with("Error");
+    let (dot, dot_color, text_style) = if is_error {
+        (
+            "\u{25cf}".to_string(),
+            t.error,
+            Style::default().fg(t.error),
+        )
+    } else if app.busy {
+        (spinner(app).to_string(), t.accent_alt, t.base())
+    } else {
+        ("\u{25cf}".to_string(), t.success, t.base())
     };
 
+    let mut chips: Vec<Span> = vec![Span::raw(" ")];
+    for (key, desc) in key_hints(app) {
+        chips.push(Span::styled(
+            format!(" {key} "),
+            Style::default()
+                .fg(t.accent)
+                .bg(t.surface)
+                .add_modifier(Modifier::BOLD),
+        ));
+        chips.push(Span::styled(format!(" {desc}  "), t.dim()));
+    }
+
     let lines = vec![
-        Line::from(Span::styled(
-            format!(" {}", app.status_line),
-            Style::default().fg(Color::Yellow),
-        )),
-        Line::from(Span::styled(
-            format!(" {hint}"),
-            Style::default().fg(Color::DarkGray),
-        )),
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(dot, Style::default().fg(dot_color)),
+            Span::raw(" "),
+            Span::styled(app.status_line.clone(), text_style),
+        ]),
+        Line::from(chips),
     ];
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(Paragraph::new(lines).style(t.base()), area);
 }

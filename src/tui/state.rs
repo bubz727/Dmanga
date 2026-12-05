@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::model::{Chapter, Manga, SourceInfo};
 use crate::repo::catalog::ExtensionEntry;
 use crate::repo::registry::InstalledExtension;
+use crate::tui::theme::{self, THEMES, Theme};
 
 /// Top-level navigation tabs in the interactive TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +149,10 @@ pub struct AppState {
     pub input_mode: InputMode,
     pub status_line: String,
     pub busy: bool,
+    /// Index into [THEMES]; cycled with the `t` key.
+    pub theme_idx: usize,
+    /// Animation clock origin for spinners and shimmer bars.
+    started: Instant,
 
     // Browse tab state
     pub browse_pane: BrowsePane,
@@ -186,6 +192,8 @@ impl AppState {
             input_mode: InputMode::Normal,
             status_line: "Loading extension catalog...".to_string(),
             busy: true,
+            theme_idx: 0,
+            started: Instant::now(),
 
             browse_pane: BrowsePane::Sources,
             browse_mode: BrowseMode::Popular,
@@ -212,6 +220,20 @@ impl AppState {
             next_job_id: 1,
             output_root,
         }
+    }
+
+    pub fn theme(&self) -> Theme {
+        THEMES[self.theme_idx % THEMES.len()]
+    }
+
+    pub fn cycle_theme(&mut self) {
+        self.theme_idx = theme::next_index(self.theme_idx);
+        self.status_line = format!("Theme: {}", self.theme().name);
+    }
+
+    /// Milliseconds since startup, driving all frame-based animations.
+    pub fn anim_ms(&self) -> u128 {
+        self.started.elapsed().as_millis()
     }
 
     pub fn active_lang_filter(&self) -> &'static str {
@@ -405,8 +427,7 @@ impl AppState {
 
     pub fn clamp_selections(&mut self) {
         if !self.installed.is_empty() {
-            self.selected_installed_idx =
-                self.selected_installed_idx.min(self.installed.len() - 1);
+            self.selected_installed_idx = self.selected_installed_idx.min(self.installed.len() - 1);
         } else {
             self.selected_installed_idx = 0;
         }

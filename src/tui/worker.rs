@@ -177,13 +177,7 @@ impl TuiWorker {
         });
     }
 
-    pub fn fetch_browse_page(
-        &self,
-        source_id: String,
-        mode: BrowseMode,
-        query: String,
-        page: u32,
-    ) {
+    pub fn fetch_browse_page(&self, source_id: String, mode: BrowseMode, query: String, page: u32) {
         let provider = Arc::clone(&self.provider);
         let tx = self.tx.clone();
         tokio::spawn(async move {

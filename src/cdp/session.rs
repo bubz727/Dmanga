@@ -227,8 +227,7 @@ impl CdpBrowserSession {
                 }
             }
             Some("Runtime.bindingCalled") => {
-                if val.pointer("/params/name").and_then(Value::as_str)
-                    == Some("__dmanga_js_bridge")
+                if val.pointer("/params/name").and_then(Value::as_str) == Some("__dmanga_js_bridge")
                     && let Some(payload) = val.pointer("/params/payload").and_then(Value::as_str)
                     && let Ok(call) = serde_json::from_str::<JsBridgeCall>(payload)
                 {

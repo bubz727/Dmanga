@@ -121,7 +121,10 @@ fn sibling_domain_matches(input_host: &str, home_url: &str) -> bool {
     let Ok(home_host) = normalize_host(home_url) else {
         return false;
     };
-    let (Some(a), Some(b)) = (registrable_domain(input_host), registrable_domain(&home_host)) else {
+    let (Some(a), Some(b)) = (
+        registrable_domain(input_host),
+        registrable_domain(&home_host),
+    ) else {
         return false;
     };
     a == b && !SHARED_HOSTING_SUFFIXES.contains(&a.as_str())
@@ -219,8 +222,14 @@ mod tests {
         assert!(host_matches("mangadex.org", "https://mangadex.org"));
         assert!(host_matches("api.mangadex.org", "https://mangadex.org"));
         assert!(!host_matches("notmangadex.org", "https://mangadex.org"));
-        assert!(sibling_domain_matches("v2.ikiru.wtf", "https://v1.ikiru.wtf"));
-        assert!(!sibling_domain_matches("a.github.io", "https://b.github.io"));
+        assert!(sibling_domain_matches(
+            "v2.ikiru.wtf",
+            "https://v1.ikiru.wtf"
+        ));
+        assert!(!sibling_domain_matches(
+            "a.github.io",
+            "https://b.github.io"
+        ));
     }
 
     #[test]

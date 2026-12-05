@@ -11,8 +11,7 @@ pub(crate) fn build_js_interface_shim(js_interfaces: &HashMap<String, Vec<String
             "window[{iface_json}] = window[{iface_json}] || {{}};\n"
         ));
         for method in methods {
-            let method_json =
-                serde_json::to_string(method).unwrap_or_else(|_| "\"\"".to_string());
+            let method_json = serde_json::to_string(method).unwrap_or_else(|_| "\"\"".to_string());
             script.push_str(&format!(
                 "window[{iface_json}][{method_json}] = function() {{\n\
                  var args = Array.prototype.slice.call(arguments).map(function(a) {{ return a === undefined || a === null ? '' : String(a); }});\n\

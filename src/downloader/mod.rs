@@ -249,7 +249,9 @@ async fn fetch_direct_bytes(
     }
 
     let resp = http.get(image_url).headers(headers).send().await?;
-    if resp.status() == StatusCode::TOO_MANY_REQUESTS || resp.status() == StatusCode::SERVICE_UNAVAILABLE {
+    if resp.status() == StatusCode::TOO_MANY_REQUESTS
+        || resp.status() == StatusCode::SERVICE_UNAVAILABLE
+    {
         if let Some(wait_secs) = resp
             .headers()
             .get(RETRY_AFTER)
@@ -321,7 +323,11 @@ mod tests {
     }
 
     impl ExtensionProvider for MockProvider {
-        async fn load_extension(&self, _pkg: &str, _artifact_path: &Path) -> Result<Vec<SourceInfo>> {
+        async fn load_extension(
+            &self,
+            _pkg: &str,
+            _artifact_path: &Path,
+        ) -> Result<Vec<SourceInfo>> {
             Ok(vec![])
         }
         async fn popular(&self, _source_id: &str, _page: u32) -> Result<MangasPage> {
@@ -351,7 +357,12 @@ mod tests {
         async fn pages(&self, _source_id: &str, _chapter: &Chapter) -> Result<Vec<Page>> {
             Ok(vec![])
         }
-        async fn fetch_image(&self, _source_id: &str, _page: &Page, dest_path: &Path) -> Result<u64> {
+        async fn fetch_image(
+            &self,
+            _source_id: &str,
+            _page: &Page,
+            dest_path: &Path,
+        ) -> Result<u64> {
             tokio::fs::write(dest_path, &self.payload).await?;
             Ok(self.payload.len() as u64)
         }
@@ -388,7 +399,14 @@ mod tests {
         let cfg = DownloadConfig::default();
 
         let first = downloader
-            .download_chapter(Arc::clone(&provider), "1", &pages, &out_dir, &cfg, |_, _, _| {})
+            .download_chapter(
+                Arc::clone(&provider),
+                "1",
+                &pages,
+                &out_dir,
+                &cfg,
+                |_, _, _| {},
+            )
             .await
             .unwrap();
         assert_eq!(first.downloaded, 2);
@@ -399,7 +417,14 @@ mod tests {
 
         // Second run must skip already-downloaded pages.
         let second = downloader
-            .download_chapter(Arc::clone(&provider), "1", &pages, &out_dir, &cfg, |_, _, _| {})
+            .download_chapter(
+                Arc::clone(&provider),
+                "1",
+                &pages,
+                &out_dir,
+                &cfg,
+                |_, _, _| {},
+            )
             .await
             .unwrap();
         assert_eq!(second.downloaded, 0);

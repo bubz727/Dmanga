@@ -192,10 +192,7 @@ impl JvmSidecar {
             if let Some(host_method) = raw_val.get("method").and_then(Value::as_str) {
                 timeout_secs = REVERSE_RPC_TIMEOUT_SECS;
                 let host_id = raw_val.get("id").cloned().unwrap_or(Value::Null);
-                let host_params = raw_val
-                    .get("params")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
+                let host_params = raw_val.get("params").cloned().unwrap_or_else(|| json!({}));
                 let reply = reverse::dispatch_reverse_rpc(
                     self.cdp.as_ref(),
                     host_id,

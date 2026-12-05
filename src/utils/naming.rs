@@ -96,7 +96,10 @@ mod tests {
 
     #[test]
     fn sanitizes_windows_illegal_and_reserved_names() {
-        assert_eq!(sanitize_path_component("Solo: Leveling? / Vol. 1."), "Solo- Leveling- - Vol. 1");
+        assert_eq!(
+            sanitize_path_component("Solo: Leveling? / Vol. 1."),
+            "Solo- Leveling- - Vol. 1"
+        );
         assert_eq!(sanitize_path_component("CON"), "_CON");
         assert_eq!(sanitize_path_component("nul.txt"), "_nul.txt");
         assert_eq!(sanitize_path_component("   ...  "), "untitled");

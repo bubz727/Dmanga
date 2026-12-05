@@ -50,7 +50,10 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
                 Err(e) => println!("[FAIL] JVM sidecar    : spawn failed ({e})"),
             }
         }
-        Some(jar) => println!("[FAIL] Runner JAR     : file not found at {}", jar.display()),
+        Some(jar) => println!(
+            "[FAIL] Runner JAR     : file not found at {}",
+            jar.display()
+        ),
         None => println!(
             "[FAIL] Runner JAR     : dmanga-runner.jar not found (build with 'runner/gradlew shadowJar' or pass --runner-jar)"
         ),

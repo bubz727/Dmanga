@@ -22,11 +22,8 @@ pub trait ExtensionProvider: Send + Sync {
         page: u32,
     ) -> impl Future<Output = Result<MangasPage>> + Send;
 
-    fn latest(
-        &self,
-        source_id: &str,
-        page: u32,
-    ) -> impl Future<Output = Result<MangasPage>> + Send;
+    fn latest(&self, source_id: &str, page: u32)
+    -> impl Future<Output = Result<MangasPage>> + Send;
 
     fn search(
         &self,

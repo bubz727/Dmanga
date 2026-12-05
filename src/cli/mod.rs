@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use crate::repo::ExtensionStore;
 use crate::repo::paths::AppPaths;
 
-/// Dmanga v2 command-line interface.
+/// Dmanga command-line interface.
 #[derive(Debug, Parser)]
 #[command(
     name = "dmanga",

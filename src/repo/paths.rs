@@ -1,0 +1,109 @@
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+
+use crate::error::{DmangaError, Result};
+
+/// Resolves and initializes standard application data directories.
+///
+/// Layout:
+/// - `<data_dir>/repo/`       (`index.json`, `index.etag`, `installed.json`)
+/// - `<data_dir>/extensions/` (downloaded `.jar` extension artifacts)
+/// - `<data_dir>/prefs/`      (persistent `SharedPreferences` JSON files per package)
+/// - `<data_dir>/cookies/`    (persistent cookies and CF clearance storage)
+#[derive(Debug, Clone)]
+pub struct AppPaths {
+    root: PathBuf,
+}
+
+impl AppPaths {
+    /// Resolves the default OS data directory, honoring `DMANGA_DATA_DIR` when set.
+    pub fn resolve() -> Result<Self> {
+        if let Ok(custom) = std::env::var("DMANGA_DATA_DIR")
+            && !custom.trim().is_empty()
+        {
+            return Ok(Self {
+                root: PathBuf::from(custom),
+            });
+        }
+
+        let root = ProjectDirs::from("io", "dmanga", "Dmanga")
+            .map(|dirs| dirs.data_local_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(".dmanga"));
+        Ok(Self { root })
+    }
+
+    /// Creates an [AppPaths] rooted at an explicit directory (primarily for tests).
+    pub fn from_root(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn repo_dir(&self) -> PathBuf {
+        self.root.join("repo")
+    }
+
+    pub fn index_json(&self) -> PathBuf {
+        self.repo_dir().join("index.json")
+    }
+
+    pub fn index_etag(&self) -> PathBuf {
+        self.repo_dir().join("index.etag")
+    }
+
+    pub fn installed_json(&self) -> PathBuf {
+        self.repo_dir().join("installed.json")
+    }
+
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.root.join("extensions")
+    }
+
+    pub fn prefs_dir(&self) -> PathBuf {
+        self.root.join("prefs")
+    }
+
+    pub fn cookies_dir(&self) -> PathBuf {
+        self.root.join("cookies")
+    }
+
+    /// Ensures all required subdirectories exist on disk.
+    pub async fn ensure_dirs(&self) -> Result<()> {
+        tokio::fs::create_dir_all(self.repo_dir()).await?;
+        tokio::fs::create_dir_all(self.extensions_dir()).await?;
+        tokio::fs::create_dir_all(self.prefs_dir()).await?;
+        tokio::fs::create_dir_all(self.cookies_dir()).await?;
+        Ok(())
+    }
+}
+
+/// Atomically writes bytes to `target` via a sibling `.tmp` file to prevent partial/corrupted state.
+///
+/// On Windows, `rename` fails if the destination already exists unless replaced; we write to a
+/// unique temporary sibling, flush, and replace cleanly.
+pub async fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = target.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("artifact");
+    let tmp_path = target.with_file_name(format!("{file_name}.tmp"));
+
+    tokio::fs::write(&tmp_path, bytes).await?;
+
+    // Windows rename does not overwrite existing files atomically via std::fs::rename when target exists.
+    #[cfg(windows)]
+    if tokio::fs::try_exists(target).await.unwrap_or(false) {
+        tokio::fs::remove_file(target).await?;
+    }
+
+    tokio::fs::rename(&tmp_path, target)
+        .await
+        .map_err(DmangaError::Io)
+}

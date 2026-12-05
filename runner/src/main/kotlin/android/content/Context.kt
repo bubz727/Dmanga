@@ -1,18 +1,42 @@
 package android.content
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Minimal desktop shim for Android's [Context].
- * Provides [SharedPreferences] storage backed by an in-memory map (persisted to disk in Phase 1).
+ * Desktop shim for Android's [Context].
+ *
+ * When system property `dmanga.prefs.dir` is set, [SharedPreferences] entries are persisted
+ * atomically as JSON files under that directory so extension settings survive sidecar restarts.
  */
-open class Context {
-    private val prefsStore = ConcurrentHashMap<String, InMemorySharedPreferences>()
+open class Context(private val prefsDir: File? = resolveDefaultPrefsDir()) {
+    private val prefsStore = ConcurrentHashMap<String, PersistentSharedPreferences>()
 
     open fun getApplicationContext(): Context = this
 
     open fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-        prefsStore.computeIfAbsent(name) { InMemorySharedPreferences() }
+        prefsStore.computeIfAbsent(name) { prefName ->
+            val file = prefsDir?.let { dir ->
+                dir.mkdirs()
+                File(dir, "${sanitizeFileName(prefName)}.json")
+            }
+            PersistentSharedPreferences(file)
+        }
 
     open fun startActivity(intent: Intent) {
         // No-op in headless desktop runner.
@@ -20,6 +44,14 @@ open class Context {
 
     companion object {
         const val MODE_PRIVATE: Int = 0
+
+        private fun resolveDefaultPrefsDir(): File? {
+            val prop = System.getProperty("dmanga.prefs.dir")?.trim()
+            return if (!prop.isNullOrEmpty()) File(prop) else null
+        }
+
+        private fun sanitizeFileName(name: String): String =
+            name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     }
 }
 
@@ -51,8 +83,13 @@ interface SharedPreferences {
     }
 }
 
-internal class InMemorySharedPreferences : SharedPreferences {
+internal class PersistentSharedPreferences(private val backingFile: File?) : SharedPreferences {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     private val data = ConcurrentHashMap<String, Any>()
+
+    init {
+        loadFromDisk()
+    }
 
     override fun getAll(): Map<String, *> = HashMap(data)
     override fun getString(key: String, defValue: String?): String? = data[key] as? String ?: defValue
@@ -61,9 +98,9 @@ internal class InMemorySharedPreferences : SharedPreferences {
     override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? =
         (data[key] as? Set<String>) ?: defValues
 
-    override fun getInt(key: String, defValue: Int): Int = (data[key] as? Int) ?: defValue
-    override fun getLong(key: String, defValue: Long): Long = (data[key] as? Long) ?: defValue
-    override fun getFloat(key: String, defValue: Float): Float = (data[key] as? Float) ?: defValue
+    override fun getInt(key: String, defValue: Int): Int = (data[key] as? Number)?.toInt() ?: defValue
+    override fun getLong(key: String, defValue: Long): Long = (data[key] as? Number)?.toLong() ?: defValue
+    override fun getFloat(key: String, defValue: Float): Float = (data[key] as? Number)?.toFloat() ?: defValue
     override fun getBoolean(key: String, defValue: Boolean): Boolean = (data[key] as? Boolean) ?: defValue
     override fun contains(key: String): Boolean = data.containsKey(key)
 
@@ -86,13 +123,63 @@ internal class InMemorySharedPreferences : SharedPreferences {
         }
 
         override fun apply() {
-            if (clearRequested) {
-                data.clear()
-            }
-            for ((k, v) in pending) {
-                if (v == null) data.remove(k) else data[k] = v
+            synchronized(this@PersistentSharedPreferences) {
+                if (clearRequested) {
+                    data.clear()
+                }
+                for ((k, v) in pending) {
+                    if (v == null) data.remove(k) else data[k] = v
+                }
+                saveToDisk()
             }
         }
+    }
+
+    private fun loadFromDisk() {
+        val file = backingFile ?: return
+        if (!file.isFile) return
+        runCatching {
+            val root = json.parseToJsonElement(file.readText()).jsonObject
+            for ((k, elem) in root) {
+                decodeValue(elem)?.let { data[k] = it }
+            }
+        }
+    }
+
+    private fun saveToDisk() {
+        val file = backingFile ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val encoded = LinkedHashMap<String, JsonElement>()
+            for ((k, v) in data) {
+                encodeValue(v)?.let { encoded[k] = it }
+            }
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(JsonObject.serializer(), JsonObject(encoded)))
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun encodeValue(value: Any): JsonElement? = when (value) {
+        is String -> JsonPrimitive(value)
+        is Boolean -> JsonPrimitive(value)
+        is Int -> JsonPrimitive(value)
+        is Long -> JsonPrimitive(value)
+        is Float -> JsonPrimitive(value)
+        is Set<*> -> JsonArray(value.filterIsInstance<String>().map { JsonPrimitive(it) })
+        else -> null
+    }
+
+    private fun decodeValue(elem: JsonElement): Any? = when (elem) {
+        is JsonArray -> elem.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
+        is JsonPrimitive -> {
+            if (elem.isString) {
+                elem.content
+            } else {
+                elem.booleanOrNull ?: elem.intOrNull ?: elem.longOrNull ?: elem.floatOrNull
+            }
+        }
+        else -> null
     }
 }
 

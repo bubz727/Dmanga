@@ -32,6 +32,7 @@ impl ExtensionProvider for KeiyoushiJvmProvider {
                 }),
             )
             .await?;
+        self.sidecar.track_loaded_extension(pkg, artifact_path).await;
         Ok(res.sources)
     }
 

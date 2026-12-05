@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::model::{Chapter, FilterItem, Manga, SourceInfo};
 use crate::repo::catalog::ExtensionEntry;
+use crate::repo::config::AppConfig;
 use crate::repo::registry::InstalledExtension;
 use crate::tui::theme::{self, THEMES, Theme};
 
@@ -13,6 +14,7 @@ pub enum ActiveTab {
     Browse,
     Extensions,
     Downloads,
+    Settings,
 }
 
 /// Active focus pane inside the Browse tab.
@@ -39,6 +41,7 @@ pub enum InputMode {
     ChapterRange,
     FilterPopup,
     FilterText,
+    SettingsOutputDir,
 }
 
 /// Filter mode for the Extensions tab.
@@ -191,18 +194,30 @@ pub struct AppState {
     pub selected_job_idx: usize,
     pub next_job_id: u64,
     pub output_root: PathBuf,
+
+    // Settings tab state
+    pub config: AppConfig,
+    pub config_path: PathBuf,
+    pub selected_setting_idx: usize,
+    pub output_dir_input: String,
 }
 
 pub const LANG_FILTERS: &[&str] = &["all", "en", "ja", "id"];
 
 impl AppState {
-    pub fn new(output_root: PathBuf) -> Self {
+    pub fn new(config: AppConfig, config_path: PathBuf, output_override: Option<PathBuf>) -> Self {
+        let theme_idx = theme::index_by_name(&config.theme);
+        let ext_lang_idx = LANG_FILTERS
+            .iter()
+            .position(|l| l.eq_ignore_ascii_case(&config.default_lang))
+            .unwrap_or(0);
+        let output_root = output_override.unwrap_or_else(|| config.output_dir.clone());
         Self {
             tab: ActiveTab::Browse,
             input_mode: InputMode::Normal,
             status_line: "Loading extension catalog...".to_string(),
             busy: true,
-            theme_idx: 0,
+            theme_idx,
             started: Instant::now(),
 
             browse_pane: BrowsePane::Sources,
@@ -226,13 +241,18 @@ impl AppState {
             catalog: Vec::new(),
             ext_filter_input: String::new(),
             ext_filter_mode: ExtFilterMode::All,
-            ext_lang_idx: 0,
+            ext_lang_idx,
             selected_ext_idx: 0,
 
             jobs: Vec::new(),
             selected_job_idx: 0,
             next_job_id: 1,
             output_root,
+
+            config,
+            config_path,
+            selected_setting_idx: 0,
+            output_dir_input: String::new(),
         }
     }
 
@@ -241,7 +261,12 @@ impl AppState {
     }
 
     pub fn cycle_theme(&mut self) {
-        self.theme_idx = theme::next_index(self.theme_idx);
+        self.set_theme_idx(theme::next_index(self.theme_idx));
+    }
+
+    pub fn set_theme_idx(&mut self, idx: usize) {
+        self.theme_idx = idx % THEMES.len();
+        self.config.theme = self.theme().name.to_string();
         self.status_line = format!("Theme: {}", self.theme().name);
     }
 

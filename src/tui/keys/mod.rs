@@ -1,5 +1,6 @@
 mod browse;
 mod detail;
+mod settings;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -7,6 +8,7 @@ use crate::tui::keys::browse::{
     handle_browse_key, handle_filter_popup_key, handle_filter_text_input, handle_search_input,
 };
 use crate::tui::keys::detail::{handle_detail_key, handle_range_input};
+use crate::tui::keys::settings::{handle_output_dir_input, handle_settings_key};
 use crate::tui::state::{ActiveTab, AppState, InputMode, LANG_FILTERS};
 use crate::tui::worker::TuiWorker;
 
@@ -37,6 +39,10 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
             handle_filter_text_input(app, key);
             return false;
         }
+        InputMode::SettingsOutputDir => {
+            handle_output_dir_input(app, worker, key);
+            return false;
+        }
         InputMode::Normal => {}
     }
 
@@ -44,6 +50,7 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
         KeyCode::Char('q') => return true,
         KeyCode::Char('t') => {
             app.cycle_theme();
+            worker.save_config(app.config.clone());
             return false;
         }
         KeyCode::Char('1') => {
@@ -60,6 +67,10 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
             app.clamp_selections();
             return false;
         }
+        KeyCode::Char('4') => {
+            app.tab = ActiveTab::Settings;
+            return false;
+        }
         _ => {}
     }
 
@@ -73,6 +84,7 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
         }
         ActiveTab::Extensions => handle_extensions_key(app, worker, key),
         ActiveTab::Downloads => handle_downloads_key(app, key),
+        ActiveTab::Settings => handle_settings_key(app, worker, key),
     }
     false
 }

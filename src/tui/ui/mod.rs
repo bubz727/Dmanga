@@ -2,6 +2,7 @@ mod browse;
 mod detail;
 mod downloads;
 mod extensions;
+mod settings;
 mod widgets;
 
 use ratatui::Frame;
@@ -16,6 +17,7 @@ use crate::tui::ui::browse::render_browse_view;
 use crate::tui::ui::detail::render_detail_view;
 use crate::tui::ui::downloads::render_downloads_view;
 use crate::tui::ui::extensions::render_extensions_view;
+use crate::tui::ui::settings::render_settings_view;
 use crate::tui::ui::widgets::{shimmer_spans, spinner};
 
 /// Renders the entire interactive TUI frame. All colors come from the active [`Theme`].
@@ -45,6 +47,7 @@ pub fn render(frame: &mut Frame, app: &AppState) {
         }
         ActiveTab::Extensions => render_extensions_view(frame, app, &t, chunks[1]),
         ActiveTab::Downloads => render_downloads_view(frame, app, &t, chunks[1]),
+        ActiveTab::Settings => render_settings_view(frame, app, &t, chunks[1]),
     }
 
     render_footer(frame, app, &t, chunks[2]);
@@ -68,7 +71,7 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     } else {
         None
     };
-    let tabs: [(&str, Option<String>, ActiveTab); 3] = [
+    let tabs: [(&str, Option<String>, ActiveTab); 4] = [
         ("Browse", None, ActiveTab::Browse),
         (
             "Extensions",
@@ -76,6 +79,7 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
             ActiveTab::Extensions,
         ),
         ("Downloads", download_badge, ActiveTab::Downloads),
+        ("Settings", None, ActiveTab::Settings),
     ];
 
     let mut spans: Vec<Span> = vec![Span::raw(" ")];
@@ -115,20 +119,13 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     }
     frame.render_widget(Paragraph::new(Line::from(spans)).style(t.base()), rows[0]);
 
-    let mut right: Vec<Span> = Vec::new();
     if app.busy {
-        right.push(Span::styled(
-            format!("{} working", spinner(app)),
+        let right = Line::from(vec![Span::styled(
+            format!("{} working ", spinner(app)),
             Style::default().fg(t.accent_alt),
-        ));
-        right.push(Span::raw("   "));
+        )]);
+        frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), rows[0]);
     }
-    right.push(Span::styled("t ", Style::default().fg(t.accent)));
-    right.push(Span::styled(format!("{} ", t.name), t.dim()));
-    frame.render_widget(
-        Paragraph::new(Line::from(right)).alignment(Alignment::Right),
-        rows[0],
-    );
 
     let width = area.width as usize;
     let mut cells: Vec<Span> = Vec::with_capacity(width);
@@ -195,6 +192,10 @@ fn breadcrumb(app: &AppState, t: &Theme) -> Line<'static> {
                 parts.push(job.manga_title.clone());
             }
         }
+        ActiveTab::Settings => {
+            parts.push("Settings".to_string());
+            parts.push(app.theme().name.to_string());
+        }
     }
     let last = parts.len().saturating_sub(1);
     let mut spans = vec![Span::raw(" ")];
@@ -244,7 +245,7 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         ActiveTab::Browse => &[
-            ("1-3", "tabs"),
+            ("1-4", "tabs"),
             ("s", "source"),
             ("j/k", "move"),
             ("Enter", "open"),
@@ -257,7 +258,7 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         ActiveTab::Extensions => &[
-            ("1-3", "tabs"),
+            ("1-4", "tabs"),
             ("j/k", "move"),
             ("/", "filter"),
             ("l", "lang"),
@@ -270,9 +271,17 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         ActiveTab::Downloads => &[
-            ("1-3", "tabs"),
+            ("1-4", "tabs"),
             ("j/k", "select"),
             ("t", "theme"),
+            ("q", "quit"),
+        ],
+        ActiveTab::Settings => &[
+            ("1-4", "tabs"),
+            ("j/k", "move"),
+            ("h/l", "adjust"),
+            ("Enter", "edit"),
+            ("r", "reset"),
             ("q", "quit"),
         ],
     }

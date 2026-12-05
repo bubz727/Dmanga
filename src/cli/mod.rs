@@ -22,9 +22,9 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub runner_jar: Option<PathBuf>,
 
-    /// Default output directory used by the interactive TUI.
-    #[arg(short = 'o', long, default_value = "downloads")]
-    pub output: PathBuf,
+    /// Optional output directory override for the interactive TUI (defaults to saved config).
+    #[arg(short = 'o', long)]
+    pub output: Option<PathBuf>,
 
     #[command(subcommand)]
     pub command: Option<Command>,

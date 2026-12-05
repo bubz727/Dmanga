@@ -1,5 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
+use crate::downloader::DownloadConfig;
 use crate::tui::state::{ActiveTab, AppState, DownloadJob, InputMode, JobStatus};
 use crate::tui::worker::TuiWorker;
 use crate::utils::filter::{effective_chapter_number, parse_ranges};
@@ -147,6 +148,12 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
     let manga_dir = app.output_root.join(sanitize_path_component(&manga_title));
     let source_id = detail.source.id.clone();
 
+    let download_config = DownloadConfig {
+        concurrency: app.config.concurrency,
+        force: app.config.force_redownload,
+        via_provider: false,
+    };
+
     let mut count = 0usize;
     for idx in indices {
         if let Some(ch) = detail.chapters.get(idx).cloned() {
@@ -164,7 +171,13 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
                 status: JobStatus::Queued,
                 output_dir: chapter_dir.clone(),
             });
-            worker.enqueue_download(job_id, source_id.clone(), ch, chapter_dir);
+            worker.enqueue_download(
+                job_id,
+                source_id.clone(),
+                ch,
+                chapter_dir,
+                download_config.clone(),
+            );
             count += 1;
         }
     }

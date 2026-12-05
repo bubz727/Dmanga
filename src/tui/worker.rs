@@ -1,13 +1,14 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::bridge::provider::KeiyoushiJvmProvider;
 use crate::downloader::{DownloadConfig, Downloader};
 use crate::model::{Chapter, FilterItem, Manga, SourceInfo};
 use crate::provider::ExtensionProvider;
 use crate::repo::ExtensionStore;
+use crate::repo::config::AppConfig;
 use crate::tui::state::{BgEvent, BrowseMode, JobStatus};
 
 /// Spawns non-blocking background `tokio` tasks for TUI actions and reports results over `tx`.
@@ -16,6 +17,7 @@ pub struct TuiWorker {
     provider: Arc<KeiyoushiJvmProvider>,
     downloader: Arc<Downloader>,
     tx: mpsc::UnboundedSender<BgEvent>,
+    chapter_limiter: RwLock<Arc<Semaphore>>,
 }
 
 impl TuiWorker {
@@ -24,13 +26,35 @@ impl TuiWorker {
         provider: Arc<KeiyoushiJvmProvider>,
         downloader: Arc<Downloader>,
         tx: mpsc::UnboundedSender<BgEvent>,
+        max_concurrent_chapters: usize,
     ) -> Self {
+        let permits = max_concurrent_chapters.clamp(1, 8);
         Self {
             store,
             provider,
             downloader,
             tx,
+            chapter_limiter: RwLock::new(Arc::new(Semaphore::new(permits))),
         }
+    }
+
+    /// Updates the concurrency limit applied to subsequently enqueued chapter downloads.
+    pub fn set_max_concurrent_chapters(&self, max_chapters: usize) {
+        let permits = max_chapters.clamp(1, 8);
+        if let Ok(mut guard) = self.chapter_limiter.write() {
+            *guard = Arc::new(Semaphore::new(permits));
+        }
+    }
+
+    /// Persists user configuration asynchronously to `<data_dir>/config.json`.
+    pub fn save_config(&self, config: AppConfig) {
+        let path = self.store.paths().config_json();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            if let Err(e) = config.save(&path).await {
+                let _ = tx.send(BgEvent::Error(format!("Failed to save config: {e}")));
+            }
+        });
     }
 
     pub fn load_initial_catalog(&self, force_sync: bool) {
@@ -275,11 +299,20 @@ impl TuiWorker {
         source_id: String,
         chapter: Chapter,
         chapter_dir: PathBuf,
+        download_config: DownloadConfig,
     ) {
         let provider = Arc::clone(&self.provider);
         let downloader = Arc::clone(&self.downloader);
         let tx = self.tx.clone();
+        let limiter = self
+            .chapter_limiter
+            .read()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_else(|_| Arc::new(Semaphore::new(2)));
         tokio::spawn(async move {
+            let Ok(_chapter_permit) = limiter.acquire_owned().await else {
+                return;
+            };
             let _ = tx.send(BgEvent::JobStatus {
                 job_id,
                 status: JobStatus::FetchingPages,
@@ -297,14 +330,13 @@ impl TuiWorker {
             };
 
             let progress_tx = tx.clone();
-            let config = DownloadConfig::default();
             match downloader
                 .download_chapter(
                     provider,
                     &source_id,
                     &pages,
                     &chapter_dir,
-                    &config,
+                    &download_config,
                     move |done, total, _status| {
                         let _ = progress_tx.send(BgEvent::JobProgress {
                             job_id,

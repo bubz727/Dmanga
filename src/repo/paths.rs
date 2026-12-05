@@ -70,6 +70,10 @@ impl AppPaths {
         self.root.join("cookies")
     }
 
+    pub fn config_json(&self) -> PathBuf {
+        self.root.join("config.json")
+    }
+
     /// Ensures all required subdirectories exist on disk.
     pub async fn ensure_dirs(&self) -> Result<()> {
         tokio::fs::create_dir_all(self.repo_dir()).await?;

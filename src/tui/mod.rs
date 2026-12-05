@@ -26,6 +26,7 @@ use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::downloader::Downloader;
 use crate::repo::ExtensionStore;
+use crate::repo::config::AppConfig;
 use crate::tui::state::AppState;
 use crate::tui::worker::TuiWorker;
 
@@ -57,9 +58,11 @@ impl Drop for TerminalGuard {
 pub async fn run(
     store: ExtensionStore,
     runner_override: Option<&Path>,
-    output_root: PathBuf,
+    output_override: Option<PathBuf>,
 ) -> Result<()> {
     store.paths().ensure_dirs().await?;
+    let config_path = store.paths().config_json();
+    let config = AppConfig::load(&config_path).await;
     let cookies = Arc::new(CookieStore::load(&store.paths().cookies_dir()).await?);
     let cdp = Arc::new(CdpController::new(
         store.paths().root().join("browser-profile"),
@@ -80,10 +83,16 @@ pub async fn run(
     let store = Arc::new(store);
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let worker = TuiWorker::new(store, provider, downloader, tx);
+    let worker = TuiWorker::new(
+        store,
+        provider,
+        downloader,
+        tx,
+        config.max_concurrent_chapters,
+    );
     worker.load_initial_catalog(false);
 
-    let mut app = AppState::new(output_root);
+    let mut app = AppState::new(config, config_path, output_override);
     let mut guard = TerminalGuard::init()?;
 
     loop {

@@ -107,6 +107,19 @@ pub fn next_index(idx: usize) -> usize {
     (idx + 1) % THEMES.len()
 }
 
+/// Returns the index of the theme preceding `idx`, wrapping around.
+pub fn prev_index(idx: usize) -> usize {
+    if idx == 0 { THEMES.len() - 1 } else { idx - 1 }
+}
+
+/// Finds a built-in theme index by name (case-insensitive), falling back to `0`.
+pub fn index_by_name(name: &str) -> usize {
+    THEMES
+        .iter()
+        .position(|t| t.name.eq_ignore_ascii_case(name.trim()))
+        .unwrap_or(0)
+}
+
 impl Theme {
     /// Base text style. Intentionally has no background so the terminal's own background shows through.
     pub fn base(&self) -> Style {

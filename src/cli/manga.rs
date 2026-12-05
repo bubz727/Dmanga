@@ -271,7 +271,7 @@ fn extract_manga_id_fallback(raw_url: &str) -> Option<String> {
     if segments.len() >= 2
         && matches!(
             segments[0].to_ascii_lowercase().as_str(),
-            "manga" | "title" | "series" | "comic" | "comics"
+            "manga" | "title" | "series" | "comic" | "comics" | "episode"
         )
     {
         return Some(segments[1].to_string());

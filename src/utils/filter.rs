@@ -59,7 +59,7 @@ pub fn effective_chapter_number(chapter: &Chapter) -> Option<f32> {
 
 fn extract_number_from_name(name: &str) -> Option<f32> {
     let lower = name.to_ascii_lowercase();
-    for prefix in ["chapter", "chap", "ch.", "ch ", "ep.", "ep ", "#"] {
+    for prefix in ["chapter", "chap", "ch.", "ch ", "ep.", "ep ", "#", "＃", "第"] {
         if let Some(pos) = lower.find(prefix) {
             let after = &lower[pos + prefix.len()..];
             let trimmed = after.trim_start_matches([' ', '.', ':', '-', '_']);

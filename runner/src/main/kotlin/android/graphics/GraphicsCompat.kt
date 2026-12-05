@@ -16,17 +16,45 @@ data class Point(@JvmField var x: Int = 0, @JvmField var y: Int = 0)
 /**
  * Desktop shim for Android's [Rect].
  */
-data class Rect(var left: Int = 0, var top: Int = 0, var right: Int = 0, var bottom: Int = 0) {
+data class Rect @JvmOverloads constructor(
+    @JvmField var left: Int = 0,
+    @JvmField var top: Int = 0,
+    @JvmField var right: Int = 0,
+    @JvmField var bottom: Int = 0,
+) {
     fun width(): Int = right - left
     fun height(): Int = bottom - top
+
+    fun set(left: Int, top: Int, right: Int, bottom: Int) {
+        this.left = left
+        this.top = top
+        this.right = right
+        this.bottom = bottom
+    }
+
+    fun set(src: Rect) {
+        set(src.left, src.top, src.right, src.bottom)
+    }
 }
 
 /**
  * Desktop shim for Android's [RectF].
  */
-data class RectF(var left: Float = 0f, var top: Float = 0f, var right: Float = 0f, var bottom: Float = 0f) {
+data class RectF @JvmOverloads constructor(
+    @JvmField var left: Float = 0f,
+    @JvmField var top: Float = 0f,
+    @JvmField var right: Float = 0f,
+    @JvmField var bottom: Float = 0f,
+) {
     fun width(): Float = right - left
     fun height(): Float = bottom - top
+
+    fun set(left: Float, top: Float, right: Float, bottom: Float) {
+        this.left = left
+        this.top = top
+        this.right = right
+        this.bottom = bottom
+    }
 }
 
 /**
@@ -184,10 +212,12 @@ object BitmapFactory {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun decodeByteArray(data: ByteArray, offset: Int, length: Int, opts: Options? = null): Bitmap? =
         decodeStream(ByteArrayInputStream(data, offset, length), null, opts)
 
     @JvmStatic
+    @JvmOverloads
     fun decodeStream(
         input: InputStream?,
         @Suppress("UNUSED_PARAMETER") outPadding: Rect? = null,

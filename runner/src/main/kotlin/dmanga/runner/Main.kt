@@ -31,18 +31,25 @@ fun main() {
     // Redirect System.out to System.err so third-party libraries or extensions cannot corrupt NDJSON frames.
     System.setOut(System.err)
 
-    val json = Json {
+    val rpcJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = true
     }
 
-    bootstrapInjekt(json)
+    // Mihon's Injekt Json uses `explicitNulls = false` so missing nullable fields in upstream APIs
+    // deserialize as `null` instead of throwing MissingFieldException (e.g. GigaViewer PageDto.src).
+    val extensionJson = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
+
+    bootstrapInjekt(extensionJson)
 
     val extensions = ExtensionManager()
-    val dispatcher = Dispatcher(extensions, json)
+    val dispatcher = Dispatcher(extensions, rpcJson)
     val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
-    dmanga.runner.rpc.HostBridge.attach(reader, rpcOut, json)
+    dmanga.runner.rpc.HostBridge.attach(reader, rpcOut, rpcJson)
 
     try {
         runBlocking {
@@ -51,7 +58,7 @@ fun main() {
                 if (line.isBlank()) continue
 
                 val response = try {
-                    val request = json.decodeFromString<RpcRequest>(line)
+                    val request = rpcJson.decodeFromString<RpcRequest>(line)
                     dispatcher.handle(request)
                 } catch (t: Throwable) {
                     RpcResponse(
@@ -64,7 +71,7 @@ fun main() {
                     )
                 }
 
-                rpcOut.println(json.encodeToString(response))
+                rpcOut.println(rpcJson.encodeToString(response))
                 rpcOut.flush()
 
                 if (dispatcher.shutdownRequested) {

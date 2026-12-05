@@ -1,5 +1,6 @@
 pub mod protocol;
 pub mod provider;
+mod reverse;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -195,9 +196,13 @@ impl JvmSidecar {
                     .get("params")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let reply = self
-                    .handle_reverse_rpc(host_id, host_method, &host_params)
-                    .await;
+                let reply = reverse::dispatch_reverse_rpc(
+                    self.cdp.as_ref(),
+                    host_id,
+                    host_method,
+                    &host_params,
+                )
+                .await;
                 let mut reply_line = serde_json::to_string(&reply)?;
                 reply_line.push('\n');
                 transport
@@ -230,112 +235,6 @@ impl JvmSidecar {
                 method: method.to_string(),
             })?;
             return Ok(serde_json::from_value(result_val)?);
-        }
-    }
-
-    async fn handle_reverse_rpc(&self, id: Value, method: &str, params: &Value) -> Value {
-        let Some(cdp) = &self.cdp else {
-            return json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32020,
-                    "message": "CDP controller is not attached to sidecar"
-                }
-            });
-        };
-
-        let result: Result<Value> = match method {
-            "host.solveCloudflare" => {
-                let url = params.get("url").and_then(Value::as_str).unwrap_or_default();
-                let ua = params.get("userAgent").and_then(Value::as_str);
-                eprintln!("[cdp] Solving Cloudflare challenge for {url}...");
-                match cdp.solve_cloudflare(url, ua).await {
-                    Ok(sol) => serde_json::to_value(sol).map_err(DmangaError::from),
-                    Err(e) => Err(e),
-                }
-            }
-            "host.webviewOpen" => {
-                let url = params.get("url").and_then(Value::as_str).unwrap_or_default();
-                let html_data = params.get("htmlData").and_then(Value::as_str);
-                let headers: HashMap<String, String> = params
-                    .get("headers")
-                    .and_then(Value::as_object)
-                    .map(|obj| {
-                        obj.iter()
-                            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let js_interfaces: HashMap<String, Vec<String>> = params
-                    .get("jsInterfaces")
-                    .and_then(Value::as_object)
-                    .map(|obj| {
-                        obj.iter()
-                            .filter_map(|(k, v)| {
-                                v.as_array().map(|arr| {
-                                    let methods = arr
-                                        .iter()
-                                        .filter_map(Value::as_str)
-                                        .map(ToOwned::to_owned)
-                                        .collect();
-                                    (k.clone(), methods)
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                match cdp
-                    .webview_open(url, &headers, html_data, &js_interfaces)
-                    .await
-                {
-                    Ok(res) => serde_json::to_value(res).map_err(DmangaError::from),
-                    Err(e) => Err(e),
-                }
-            }
-            "host.webviewEval" => {
-                let session_id = params
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let script = params
-                    .get("script")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let wait_ms = params
-                    .get("waitMs")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1_200);
-                match cdp.webview_eval(session_id, script, wait_ms).await {
-                    Ok(res) => serde_json::to_value(res).map_err(DmangaError::from),
-                    Err(e) => Err(e),
-                }
-            }
-            "host.webviewClose" => {
-                let session_id = params
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                cdp.webview_close(session_id).await;
-                Ok(json!({ "closed": true }))
-            }
-            _ => Err(DmangaError::Rpc {
-                code: -32601,
-                kind: "METHOD_NOT_FOUND".to_string(),
-                message: format!("unknown reverse-RPC method: {method}"),
-            }),
-        };
-
-        match result {
-            Ok(val) => json!({ "jsonrpc": "2.0", "id": id, "result": val }),
-            Err(e) => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32000,
-                    "message": e.to_string()
-                }
-            }),
         }
     }
 

@@ -30,6 +30,7 @@ pub enum BrowseMode {
     Popular,
     Latest,
     Search,
+    GlobalSearch,
 }
 
 /// Modal input focus so typing characters does not trigger global navigation keys.
@@ -37,6 +38,7 @@ pub enum BrowseMode {
 pub enum InputMode {
     Normal,
     SearchManga,
+    GlobalSearch,
     FilterExtensions,
     ChapterRange,
     FilterPopup,
@@ -95,6 +97,23 @@ pub struct DownloadJob {
     pub output_dir: PathBuf,
 }
 
+/// Collapsible per-source result group for Global Search across installed extensions.
+#[derive(Debug, Clone)]
+pub struct GlobalSourceGroup {
+    pub source: Option<SourceInfo>,
+    pub label: String,
+    pub mangas: Vec<Manga>,
+    pub error: Option<String>,
+    pub expanded: bool,
+}
+
+/// Flattened visible row inside the collapsible Global Search list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalRow {
+    Header(usize),
+    Item(usize, usize),
+}
+
 /// Sub-screen state when viewing a manga's metadata and chapter list.
 #[derive(Debug, Clone)]
 pub struct DetailView {
@@ -129,6 +148,15 @@ pub enum BgEvent {
         page: u32,
         mangas: Vec<Manga>,
         has_next_page: bool,
+    },
+    GlobalSearchChunk {
+        search_id: u64,
+        source: Option<SourceInfo>,
+        ext_name: String,
+        mangas: Vec<Manga>,
+        error: Option<String>,
+        completed: usize,
+        total: usize,
     },
     MangaDetailLoaded {
         source: SourceInfo,
@@ -175,6 +203,11 @@ pub struct AppState {
     pub browse_page: u32,
     pub browse_has_next: bool,
     pub browse_results: Vec<Manga>,
+    pub global_groups: Vec<GlobalSourceGroup>,
+    pub global_search_id: u64,
+    pub global_search_done: usize,
+    pub global_search_total: usize,
+    pub global_search_errors: usize,
     pub selected_result_idx: usize,
     pub detail: Option<DetailView>,
     pub range_input: String,
@@ -232,6 +265,11 @@ impl AppState {
             browse_page: 1,
             browse_has_next: false,
             browse_results: Vec::new(),
+            global_groups: Vec::new(),
+            global_search_id: 0,
+            global_search_done: 0,
+            global_search_total: 0,
+            global_search_errors: 0,
             selected_result_idx: 0,
             detail: None,
             range_input: String::new(),
@@ -276,6 +314,23 @@ impl AppState {
     /// Milliseconds since startup, driving all frame-based animations.
     pub fn anim_ms(&self) -> u128 {
         self.started.elapsed().as_millis()
+    }
+
+    pub fn global_rows(&self) -> Vec<GlobalRow> {
+        let mut rows = Vec::new();
+        for (g_idx, group) in self.global_groups.iter().enumerate() {
+            rows.push(GlobalRow::Header(g_idx));
+            if group.expanded {
+                for m_idx in 0..group.mangas.len() {
+                    rows.push(GlobalRow::Item(g_idx, m_idx));
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn global_total_hits(&self) -> usize {
+        self.global_groups.iter().map(|g| g.mangas.len()).sum()
     }
 
     pub fn active_lang_filter(&self) -> &'static str {
@@ -424,6 +479,54 @@ impl AppState {
                     page,
                     has_next_page
                 );
+            }
+            BgEvent::GlobalSearchChunk {
+                search_id,
+                source,
+                ext_name,
+                mangas,
+                error,
+                completed,
+                total,
+            } => {
+                if search_id != self.global_search_id {
+                    return;
+                }
+                self.global_search_done = completed;
+                self.global_search_total = total;
+                let label = source
+                    .as_ref()
+                    .map(|s| format!("{} ({})", s.name, s.lang))
+                    .unwrap_or_else(|| ext_name.clone());
+                if error.is_some() {
+                    self.global_search_errors += 1;
+                }
+                self.global_groups.push(GlobalSourceGroup {
+                    source,
+                    label,
+                    mangas,
+                    error,
+                    expanded: false,
+                });
+                let total_hits = self.global_total_hits();
+                self.busy = completed < total;
+                if completed < total {
+                    self.status_line = format!(
+                        "Global search '{}': {completed}/{total} extensions ({total_hits} hits, last: {ext_name})...",
+                        self.search_input.trim(),
+                    );
+                } else if self.global_search_errors > 0 {
+                    self.status_line = format!(
+                        "Global search '{}': {total_hits} hit(s) across {total} extension(s) ({} failed). Enter: expand/open.",
+                        self.search_input.trim(),
+                        self.global_search_errors
+                    );
+                } else {
+                    self.status_line = format!(
+                        "Global search '{}': {total_hits} hit(s) across {total} extension(s). Enter: expand/open.",
+                        self.search_input.trim(),
+                    );
+                }
             }
             BgEvent::MangaDetailLoaded {
                 source,

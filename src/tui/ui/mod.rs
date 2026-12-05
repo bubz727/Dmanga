@@ -164,6 +164,12 @@ fn breadcrumb(app: &AppState, t: &Theme) -> Line<'static> {
             parts.push("Browse".to_string());
             if app.browse_pane == BrowsePane::Sources && app.detail.is_none() {
                 parts.push("Choose source".to_string());
+            } else if app.browse_mode == BrowseMode::GlobalSearch {
+                parts.push(format!("Global \"{}\"", app.search_input.trim()));
+                if let Some(detail) = &app.detail {
+                    parts.push(format!("{} ({})", detail.source.name, detail.source.lang));
+                    parts.push(detail.manga.title.clone());
+                }
             } else {
                 if let Some(src) = &app.active_source {
                     parts.push(format!("{} ({})", src.name, src.lang));
@@ -172,6 +178,7 @@ fn breadcrumb(app: &AppState, t: &Theme) -> Line<'static> {
                     BrowseMode::Popular => "Popular".to_string(),
                     BrowseMode::Latest => "Latest".to_string(),
                     BrowseMode::Search => format!("Search \"{}\"", app.search_input.trim()),
+                    BrowseMode::GlobalSearch => format!("Global \"{}\"", app.search_input.trim()),
                 });
                 if let Some(detail) = &app.detail {
                     parts.push(detail.manga.title.clone());
@@ -230,7 +237,12 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
         && app.detail.is_none()
         && app.browse_pane == BrowsePane::Sources
     {
-        return &[("j/k", "move"), ("Enter", "open source"), ("Esc", "close")];
+        return &[
+            ("j/k", "move"),
+            ("Enter", "open source"),
+            ("g", "global search"),
+            ("Esc", "close"),
+        ];
     }
     match app.tab {
         ActiveTab::Browse if app.detail.is_some() => &[
@@ -245,12 +257,24 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("t", "theme"),
             ("q", "quit"),
         ],
+        ActiveTab::Browse if app.browse_mode == BrowseMode::GlobalSearch => &[
+            ("1-4", "tabs"),
+            ("j/k", "move"),
+            ("Enter", "expand/open"),
+            ("h/l", "fold"),
+            ("e", "all"),
+            ("g", "search"),
+            ("s", "source"),
+            ("t", "theme"),
+            ("q", "quit"),
+        ],
         ActiveTab::Browse => &[
             ("1-4", "tabs"),
             ("s", "source"),
             ("j/k", "move"),
             ("Enter", "open"),
             ("/", "search"),
+            ("g", "global"),
             ("f", "filters"),
             ("p", "popular"),
             ("L", "latest"),

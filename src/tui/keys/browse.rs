@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::model::FilterItem;
 use crate::tui::filters::{activate_filter, flatten_filters, get_filter_mut, step_filter};
-use crate::tui::state::{AppState, BrowseMode, BrowsePane, InputMode};
+use crate::tui::state::{AppState, BrowseMode, BrowsePane, GlobalRow, InputMode};
 use crate::tui::worker::TuiWorker;
 
 pub fn handle_search_input(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
@@ -34,13 +34,65 @@ pub fn handle_search_input(app: &mut AppState, worker: &TuiWorker, key: KeyEvent
     }
 }
 
+pub fn handle_global_search_input(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
+    match key.code {
+        KeyCode::Esc => app.input_mode = InputMode::Normal,
+        KeyCode::Backspace => {
+            app.search_input.pop();
+        }
+        KeyCode::Enter => {
+            app.input_mode = InputMode::Normal;
+            let query = app.search_input.trim().to_string();
+            if query.is_empty() {
+                app.status_line = "Enter a manga title to search across installed extensions."
+                    .to_string();
+                return;
+            }
+            if app.installed.is_empty() {
+                app.status_line =
+                    "No extensions installed yet. Press 2 to install extensions first.".to_string();
+                return;
+            }
+            app.global_search_id += 1;
+            app.global_groups.clear();
+            app.global_search_done = 0;
+            app.global_search_total = app.installed.len();
+            app.global_search_errors = 0;
+            app.selected_result_idx = 0;
+            app.browse_mode = BrowseMode::GlobalSearch;
+            app.browse_has_next = false;
+            app.browse_pane = BrowsePane::Results;
+            app.busy = true;
+            app.status_line = format!(
+                "Global search '{query}': querying {} installed extension(s)...",
+                app.installed.len()
+            );
+            worker.global_search(
+                app.global_search_id,
+                query,
+                app.installed.clone(),
+                app.config.default_lang.clone(),
+            );
+        }
+        KeyCode::Char(c) => app.search_input.push(c),
+        _ => {}
+    }
+}
+
 /// Browse is a staged flow: the source picker (`BrowsePane::Sources`) is a popup over the
 /// results list (`BrowsePane::Results`); `s` or `Esc` reopens it, `Esc` closes it again.
 pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
     if app.browse_pane == BrowsePane::Sources {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('s') if app.active_source.is_some() => {
+            KeyCode::Esc | KeyCode::Char('s')
+                if app.active_source.is_some()
+                    || app.browse_mode == BrowseMode::GlobalSearch =>
+            {
                 app.browse_pane = BrowsePane::Results;
+            }
+            KeyCode::Char('g') | KeyCode::Char('G') => {
+                app.browse_pane = BrowsePane::Results;
+                app.input_mode = InputMode::GlobalSearch;
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 if !app.installed.is_empty() {
@@ -65,7 +117,14 @@ pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
     match key.code {
         KeyCode::Esc | KeyCode::Char('s') => app.browse_pane = BrowsePane::Sources,
         KeyCode::Char('/') => {
-            app.input_mode = InputMode::SearchManga;
+            if app.browse_mode == BrowseMode::GlobalSearch && app.active_source.is_none() {
+                app.input_mode = InputMode::GlobalSearch;
+            } else {
+                app.input_mode = InputMode::SearchManga;
+            }
+        }
+        KeyCode::Char('g') | KeyCode::Char('G') => {
+            app.input_mode = InputMode::GlobalSearch;
         }
         KeyCode::Char('f') | KeyCode::Char('F') => {
             if app.active_source.is_none() {
@@ -77,21 +136,77 @@ pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
             }
         }
         KeyCode::Char('j') | KeyCode::Down => {
-            if !app.browse_results.is_empty() {
-                app.selected_result_idx =
-                    (app.selected_result_idx + 1).min(app.browse_results.len() - 1);
+            let len = if app.browse_mode == BrowseMode::GlobalSearch {
+                app.global_rows().len()
+            } else {
+                app.browse_results.len()
+            };
+            if len > 0 {
+                app.selected_result_idx = (app.selected_result_idx + 1).min(len - 1);
             }
         }
         KeyCode::Char('k') | KeyCode::Up => {
             app.selected_result_idx = app.selected_result_idx.saturating_sub(1);
         }
+        KeyCode::Char(' ') if app.browse_mode == BrowseMode::GlobalSearch => {
+            toggle_global_row(app, worker, false);
+        }
         KeyCode::Enter => {
-            if let (Some(src), Some(manga)) = (
+            if app.browse_mode == BrowseMode::GlobalSearch {
+                toggle_global_row(app, worker, true);
+            } else if let (Some(src), Some(manga)) = (
                 app.active_source.clone(),
                 app.browse_results.get(app.selected_result_idx).cloned(),
             ) {
                 app.busy = true;
                 worker.fetch_manga_detail(src, manga);
+            }
+        }
+        KeyCode::Right | KeyCode::Char('l') if app.browse_mode == BrowseMode::GlobalSearch => {
+            let rows = app.global_rows();
+            if let Some(GlobalRow::Header(g_idx)) = rows.get(app.selected_result_idx)
+                && let Some(group) = app.global_groups.get_mut(*g_idx)
+                && !group.mangas.is_empty()
+            {
+                group.expanded = true;
+            }
+        }
+        KeyCode::Left | KeyCode::Char('h') if app.browse_mode == BrowseMode::GlobalSearch => {
+            let rows = app.global_rows();
+            match rows.get(app.selected_result_idx).copied() {
+                Some(GlobalRow::Header(g_idx)) => {
+                    if let Some(group) = app.global_groups.get_mut(g_idx) {
+                        group.expanded = false;
+                    }
+                }
+                Some(GlobalRow::Item(g_idx, _)) => {
+                    if let Some(group) = app.global_groups.get_mut(g_idx) {
+                        group.expanded = false;
+                    }
+                    let new_rows = app.global_rows();
+                    if let Some(pos) = new_rows
+                        .iter()
+                        .position(|r| *r == GlobalRow::Header(g_idx))
+                    {
+                        app.selected_result_idx = pos;
+                    }
+                }
+                None => {}
+            }
+        }
+        KeyCode::Char('e') if app.browse_mode == BrowseMode::GlobalSearch => {
+            let any_collapsed = app
+                .global_groups
+                .iter()
+                .any(|g| !g.mangas.is_empty() && !g.expanded);
+            for g in &mut app.global_groups {
+                if !g.mangas.is_empty() {
+                    g.expanded = any_collapsed;
+                }
+            }
+            let len = app.global_rows().len();
+            if len > 0 {
+                app.selected_result_idx = app.selected_result_idx.min(len - 1);
             }
         }
         KeyCode::Char('p') => {
@@ -132,6 +247,33 @@ pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
                     app.browse_page - 1,
                     app.source_filters.clone(),
                 );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn toggle_global_row(app: &mut AppState, worker: &TuiWorker, open_item: bool) {
+    let rows = app.global_rows();
+    match rows.get(app.selected_result_idx).copied() {
+        Some(GlobalRow::Header(g_idx)) => {
+            if let Some(group) = app.global_groups.get_mut(g_idx) {
+                if let Some(err) = &group.error {
+                    app.status_line = format!("{} error: {err}", group.label);
+                } else if group.mangas.is_empty() {
+                    app.status_line = format!("{} returned 0 results.", group.label);
+                } else {
+                    group.expanded = !group.expanded;
+                }
+            }
+        }
+        Some(GlobalRow::Item(g_idx, m_idx)) if open_item => {
+            if let Some(group) = app.global_groups.get(g_idx)
+                && let (Some(src), Some(manga)) =
+                    (group.source.clone(), group.mangas.get(m_idx).cloned())
+            {
+                app.busy = true;
+                worker.fetch_manga_detail(src, manga);
             }
         }
         _ => {}

@@ -11,6 +11,7 @@ use crate::reader::launch::open_reader_window;
 use crate::reader::{ReaderHandle, ReaderSessionConfig, start_reader_server};
 use crate::repo::ExtensionStore;
 use crate::repo::config::AppConfig;
+use crate::repo::registry::InstalledExtension;
 use crate::tui::state::{BgEvent, BrowseMode, JobStatus};
 
 /// Spawns non-blocking background `tokio` tasks for TUI actions and reports results over `tx`.
@@ -249,7 +250,9 @@ impl TuiWorker {
             let res = match mode {
                 BrowseMode::Popular => provider.popular(&source_id, page).await,
                 BrowseMode::Latest => provider.latest(&source_id, page).await,
-                BrowseMode::Search => provider.search(&source_id, &query, page, &filters).await,
+                BrowseMode::Search | BrowseMode::GlobalSearch => {
+                    provider.search(&source_id, &query, page, &filters).await
+                }
             };
             match res {
                 Ok(mp) => {
@@ -262,6 +265,101 @@ impl TuiWorker {
                 }
                 Err(e) => {
                     let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    /// Searches a query across all installed extensions, streaming each extension's results live.
+    pub fn global_search(
+        &self,
+        search_id: u64,
+        query: String,
+        installed: Vec<InstalledExtension>,
+        preferred_lang: String,
+    ) {
+        let provider = Arc::clone(&self.provider);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let total = installed.len();
+            let pref = if preferred_lang.eq_ignore_ascii_case("all") {
+                "en"
+            } else {
+                preferred_lang.as_str()
+            };
+
+            for (idx, ext) in installed.into_iter().enumerate() {
+                let completed = idx + 1;
+                let ext_name = ext.name.clone();
+                let _ = tx.send(BgEvent::Status(format!(
+                    "Global search '{query}': searching {ext_name} ({completed}/{total})..."
+                )));
+
+                let loaded = provider
+                    .load_extension(&ext.package_name, &ext.jar_path)
+                    .await;
+                let sources = match loaded {
+                    Ok(s) if !s.is_empty() => s,
+                    Ok(_) => {
+                        let _ = tx.send(BgEvent::GlobalSearchChunk {
+                            search_id,
+                            source: None,
+                            ext_name,
+                            mangas: Vec::new(),
+                            error: Some("extension returned zero sources".to_string()),
+                            completed,
+                            total,
+                        });
+                        continue;
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BgEvent::GlobalSearchChunk {
+                            search_id,
+                            source: None,
+                            ext_name,
+                            mangas: Vec::new(),
+                            error: Some(e.to_string()),
+                            completed,
+                            total,
+                        });
+                        continue;
+                    }
+                };
+
+                let chosen = sources
+                    .iter()
+                    .find(|s| s.lang.eq_ignore_ascii_case(pref))
+                    .or_else(|| sources.iter().find(|s| s.lang.eq_ignore_ascii_case("en")))
+                    .or_else(|| sources.first())
+                    .cloned();
+
+                let Some(src) = chosen else {
+                    continue;
+                };
+
+                match provider.search(&src.id, &query, 1, &[]).await {
+                    Ok(mp) => {
+                        let _ = tx.send(BgEvent::GlobalSearchChunk {
+                            search_id,
+                            source: Some(src),
+                            ext_name,
+                            mangas: mp.mangas,
+                            error: None,
+                            completed,
+                            total,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BgEvent::GlobalSearchChunk {
+                            search_id,
+                            source: None,
+                            ext_name,
+                            mangas: Vec::new(),
+                            error: Some(e.to_string()),
+                            completed,
+                            total,
+                        });
+                    }
                 }
             }
         });

@@ -5,7 +5,8 @@ mod settings;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::tui::keys::browse::{
-    handle_browse_key, handle_filter_popup_key, handle_filter_text_input, handle_search_input,
+    handle_browse_key, handle_filter_popup_key, handle_filter_text_input,
+    handle_global_search_input, handle_search_input,
 };
 use crate::tui::keys::detail::{handle_detail_key, handle_range_input};
 use crate::tui::keys::settings::{
@@ -23,6 +24,10 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
     match app.input_mode {
         InputMode::SearchManga => {
             handle_search_input(app, worker, key);
+            return false;
+        }
+        InputMode::GlobalSearch => {
+            handle_global_search_input(app, worker, key);
             return false;
         }
         InputMode::FilterExtensions => {

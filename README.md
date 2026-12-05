@@ -9,7 +9,7 @@ Interactive TUI and CLI manga hub and downloader written in **Rust**, executing 
 - **Interactive TUI (`ratatui`):**
   - Clean tab bar with live download counter, active-loading shimmer bar, and location breadcrumb.
   - Plain terminal background with **6 built-in themes** (`t` to cycle: Tokyo Night, Catppuccin Mocha, Gruvbox, Nord, Dracula, Rose Pine).
-  - Staged Browse workflow: centered source picker popup (`s`), full-width results list (`Popular` / `Latest` / `Search`), and **per-source search filters** (`f`) supporting `Group`, `CheckBox`, `TriState`, `Select`, `Sort`, and `Text` filters plus dynamic filter reload (`r`).
+  - Staged Browse workflow: centered source picker popup (`s`), full-width results list (`Popular` / `Latest` / `Search` / **Global Search** across all installed extensions via `g`), and **per-source search filters** (`f`) supporting `Group`, `CheckBox`, `TriState`, `Select`, `Sort`, and `Text` filters plus dynamic filter reload (`r`).
   - Manga Detail view with colored status badge, genre chips, scrollable synopsis (`J`/`K`), instant standalone **Chapter Reader** (`Enter` or `v`, with Next/Prev chapter, Long Strip / Webtoon seamless vertical mode, width/zoom slider, gap toggle, auto-scroll, and Single/Double page modes), and chapter multi-select (`Space`, range `r`, all `a`, download `d`).
   - Extension Manager tab (`2`) for searching, filtering by language/status, installing, updating, removing, and syncing Keiyoushi extensions.
   - Live Download Queue tab (`3`) with per-chapter mini progress bars, spinners, and detailed gauge.
@@ -102,6 +102,7 @@ cargo run
 | Global | `q` / `Ctrl+C` | Quit cleanly and shut down sidecar |
 | Browse | `s` / `Esc` | Open or close source picker popup |
 | Browse | `/` | Search active source |
+| Browse | `g` | Global Search across all installed extensions (streams live results with source tags) |
 | Browse | `f` | Open per-source filters popup (`Space` toggle, `h`/`l` change, `a` apply, `r` reset & reload) |
 | Browse | `p` / `L` | Load Popular / Latest |
 | Browse | `n` / `b` | Next / Previous page |
@@ -127,9 +128,9 @@ dmanga ext install <name-or-package>
 dmanga ext update [name-or-package]
 dmanga ext remove <name-or-package>
 
-# Browse, search, and inspect
+# Browse, search (single extension or global across all installed), and inspect
 dmanga browse -e <ext> [--latest] [-l en] [-p 1]
-dmanga search <query> -e <ext> [-l en] [-p 1]
+dmanga search <query> [-e <ext>] [-l en] [-p 1]
 dmanga info <manga-url> [-l en]
 
 # Read directly in standalone reader window (Long Strip / Single / Double + Next/Prev)

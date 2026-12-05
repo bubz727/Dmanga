@@ -57,14 +57,14 @@ pub enum Command {
         page: u32,
     },
 
-    /// Search manga using an extension by name or package ID.
+    /// Search manga using a specific extension (`-e`) or across all installed extensions when omitted.
     Search {
         /// Search query string.
         query: String,
 
-        /// Extension name or package ID (auto-installed if not yet cached).
+        /// Optional extension name or package ID (omit to search all installed extensions).
         #[arg(short = 'e', long = "ext")]
-        extension: String,
+        extension: Option<String>,
 
         /// Preferred source language code (e.g. en, ja, id).
         #[arg(short = 'l', long)]
@@ -224,7 +224,7 @@ pub async fn run() -> Result<()> {
             manga::handle_search(
                 &store,
                 cli.runner_jar.as_deref(),
-                &extension,
+                extension.as_deref(),
                 &query,
                 lang.as_deref(),
                 page,

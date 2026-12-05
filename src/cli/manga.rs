@@ -55,29 +55,89 @@ pub async fn handle_browse(
 pub async fn handle_search(
     store: &ExtensionStore,
     runner_override: Option<&Path>,
-    ext_name: &str,
+    ext_name: Option<&str>,
     query: &str,
     preferred_lang: Option<&str>,
     page: u32,
 ) -> Result<()> {
-    let installed = ensure_extension_by_name(store, ext_name).await?;
-    let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
+    if let Some(ext_name) = ext_name {
+        let installed = ensure_extension_by_name(store, ext_name).await?;
+        let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
+        let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
 
-    let sources = provider
-        .load_extension(&installed.package_name, &installed.jar_path)
-        .await?;
-    let source = pick_source(&sources, preferred_lang)?;
+        let sources = provider
+            .load_extension(&installed.package_name, &installed.jar_path)
+            .await?;
+        let source = pick_source(&sources, preferred_lang)?;
 
-    let results = provider.search(&source.id, query, page, &[]).await?;
-    println!(
-        "Search results for '{}' on {} ({}) [page {}, hasNext={}]:",
-        query, source.name, source.lang, page, results.has_next_page
-    );
-    for (idx, manga) in results.mangas.iter().enumerate() {
-        println!("{:>2}. {}  [{}]", idx + 1, manga.title, manga.url);
+        let results = provider.search(&source.id, query, page, &[]).await?;
+        println!(
+            "Search results for '{}' on {} ({}) [page {}, hasNext={}]:",
+            query, source.name, source.lang, page, results.has_next_page
+        );
+        for (idx, manga) in results.mangas.iter().enumerate() {
+            println!("{:>2}. {}  [{}]", idx + 1, manga.title, manga.url);
+        }
+
+        sidecar.shutdown().await;
+        return Ok(());
     }
 
+    // Global search across all locally installed extensions.
+    let reg = store.load_installed().await?;
+    if reg.extensions.is_empty() {
+        bail!("no extensions installed yet; run 'dmanga ext install <name>' first");
+    }
+
+    let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
+    let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
+    let mut installed_list: Vec<_> = reg.extensions.into_values().collect();
+    installed_list.sort_by_key(|a| a.name.to_lowercase());
+
+    println!(
+        "Global search for '{}' across {} installed extension(s):",
+        query,
+        installed_list.len()
+    );
+    let mut total_hits = 0usize;
+
+    for ext in installed_list {
+        let sources = match provider
+            .load_extension(&ext.package_name, &ext.jar_path)
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => {
+                println!("\n[{}] failed to load: {e}", ext.name);
+                continue;
+            }
+        };
+        let Ok(source) = pick_source(&sources, preferred_lang) else {
+            continue;
+        };
+        match provider.search(&source.id, query, page, &[]).await {
+            Ok(results) => {
+                println!(
+                    "\n[{} ({})] {} result(s):",
+                    source.name,
+                    source.lang,
+                    results.mangas.len()
+                );
+                for (idx, manga) in results.mangas.iter().take(15).enumerate() {
+                    println!("  {:>2}. {}  [{}]", idx + 1, manga.title, manga.url);
+                }
+                if results.mangas.len() > 15 {
+                    println!("  ... and {} more", results.mangas.len() - 15);
+                }
+                total_hits += results.mangas.len();
+            }
+            Err(e) => {
+                println!("\n[{} ({})] search failed: {e}", source.name, source.lang);
+            }
+        }
+    }
+
+    println!("\nTotal matches: {total_hits}");
     sidecar.shutdown().await;
     Ok(())
 }

@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::downloader::DownloadConfig;
 use crate::downloader::export::chapter_output_path;
+use crate::reader::ReaderSessionConfig;
 use crate::tui::state::{ActiveTab, AppState, DownloadJob, InputMode, JobStatus};
 use crate::tui::worker::TuiWorker;
 use crate::utils::filter::{effective_chapter_number, parse_ranges};
@@ -121,11 +122,37 @@ pub fn handle_detail_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
             app.range_input.clear();
             app.input_mode = InputMode::ChapterRange;
         }
+        KeyCode::Enter | KeyCode::Char('v') => {
+            open_selected_chapter_in_reader(app, worker);
+        }
         KeyCode::Char('d') => {
             enqueue_checked_chapters(app, worker);
         }
         _ => {}
     }
+}
+
+fn open_selected_chapter_in_reader(app: &mut AppState, worker: &TuiWorker) {
+    let Some(detail) = app.detail.as_ref() else {
+        return;
+    };
+    if detail.chapters.is_empty() {
+        app.status_line = "No chapters available to read.".to_string();
+        return;
+    }
+
+    let manga_dir = app
+        .output_root
+        .join(sanitize_path_component(&detail.manga.title));
+    let config = ReaderSessionConfig {
+        source_id: detail.source.id.clone(),
+        source_name: format!("{} ({})", detail.source.name, detail.source.lang),
+        manga: detail.manga.clone(),
+        chapters: detail.chapters.clone(),
+        initial_chapter_idx: detail.selected_chapter_idx,
+        local_manga_dir: Some(manga_dir),
+    };
+    worker.open_reader(config);
 }
 
 fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {

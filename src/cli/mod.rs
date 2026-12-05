@@ -119,6 +119,24 @@ pub enum Command {
         via_provider: bool,
     },
 
+    /// Open a manga chapter directly in the built-in standalone reader window.
+    Read {
+        /// Direct manga URL (extension is auto-detected from homeUrl).
+        url: String,
+
+        /// Chapter number to open (defaults to the first/oldest chapter).
+        #[arg(short = 'c', long)]
+        chapter: Option<f32>,
+
+        /// Preferred source language code when an extension exposes multiple languages.
+        #[arg(short = 'l', long)]
+        lang: Option<String>,
+
+        /// Optional local downloads directory to serve already-downloaded chapters from disk.
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+    },
+
     /// Open a visible browser window on a URL so the user can complete Cloudflare or site verification.
     Auth {
         /// Target website URL (e.g. https://mkissa.to).
@@ -237,6 +255,22 @@ pub async fn run() -> Result<()> {
                 lang.as_deref(),
                 force,
                 via_provider,
+            )
+            .await
+        }
+        Some(Command::Read {
+            url,
+            chapter,
+            lang,
+            output,
+        }) => {
+            manga::handle_read(
+                &store,
+                cli.runner_jar.as_deref(),
+                &url,
+                chapter,
+                lang.as_deref(),
+                output.as_deref(),
             )
             .await
         }

@@ -78,6 +78,77 @@ impl Downloader {
         Ok(Self { http, cookie_store })
     }
 
+    /// Fetches a single page's raw image bytes and detected extension (`jpg`, `png`, `webp`, etc.)
+    /// without persisting to a chapter folder.
+    ///
+    /// Reuses the downloader's Cloudflare cookie store, custom headers, retry logic, and
+    /// provider-shim fallback for descrambled or relative-URL images.
+    pub async fn fetch_page_bytes<P: ExtensionProvider>(
+        &self,
+        provider: &P,
+        source_id: &str,
+        page: &Page,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let image_url = page.image_url.as_deref().unwrap_or(&page.url);
+        let can_direct = !page.requires_provider_fetch
+            && (image_url.starts_with("http://") || image_url.starts_with("https://"));
+        let tmp_name = format!(
+            "dmanga-reader-{}-{}-{}.part",
+            std::process::id(),
+            page.index,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let tmp_path = std::env::temp_dir().join(tmp_name);
+
+        for attempt in 0..MAX_PAGE_RETRIES {
+            let attempt_res = if can_direct {
+                match fetch_direct_bytes(&self.http, &self.cookie_store, image_url, &page.headers)
+                    .await
+                {
+                    Ok(bytes) => Ok(bytes),
+                    Err(_) if attempt + 1 == MAX_PAGE_RETRIES => {
+                        fetch_via_provider_bytes(provider, source_id, page, &tmp_path).await
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                fetch_via_provider_bytes(provider, source_id, page, &tmp_path).await
+            };
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+
+            match attempt_res {
+                Ok(bytes) => {
+                    if let Some(ext) = detect_image_extension(&bytes) {
+                        return Ok((bytes, ext));
+                    }
+                    if attempt + 1 == MAX_PAGE_RETRIES {
+                        return Err(DmangaError::CorruptedArtifact(format!(
+                            "page {} is not a valid image ({} bytes)",
+                            page.index,
+                            bytes.len()
+                        )));
+                    }
+                }
+                Err(e) => {
+                    if attempt + 1 == MAX_PAGE_RETRIES {
+                        return Err(e);
+                    }
+                }
+            }
+
+            let backoff_ms = 400u64 * (1u64 << attempt);
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+        }
+
+        Err(DmangaError::CorruptedArtifact(format!(
+            "exhausted retries for page {}",
+            page.index
+        )))
+    }
+
     /// Downloads all `pages` into `chapter_dir` using a bounded worker pool.
     pub async fn download_chapter<P, F>(
         &self,

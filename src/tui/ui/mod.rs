@@ -235,6 +235,7 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
     match app.tab {
         ActiveTab::Browse if app.detail.is_some() => &[
             ("j/k", "move"),
+            ("Enter", "read"),
             ("Space", "select"),
             ("a", "all"),
             ("r", "range"),

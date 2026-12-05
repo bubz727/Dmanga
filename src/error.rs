@@ -57,6 +57,9 @@ pub enum DmangaError {
 
     #[error("downloaded artifact is empty or corrupted: {0}")]
     CorruptedArtifact(String),
+
+    #[error("reader error: {0}")]
+    Reader(String),
 }
 
 pub type Result<T> = std::result::Result<T, DmangaError>;

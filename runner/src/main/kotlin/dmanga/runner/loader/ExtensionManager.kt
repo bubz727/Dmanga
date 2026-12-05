@@ -24,6 +24,9 @@ class ExtensionManager(private val maxLoadedExtensions: Int = 10) : AutoCloseabl
 
     private val loadedByPkg = LinkedHashMap<String, LoadedExtension>(16, 0.75f, true)
     private val sourceById = HashMap<Long, CatalogueSource>()
+    /// Remembers `(pkg, jarPath)` for previously loaded sources so LRU-evicted extensions
+    /// can be transparently reloaded on demand (e.g. after Global Search across >10 extensions).
+    private val knownSourceOrigins = HashMap<Long, Pair<String, String>>()
 
     @Synchronized
     fun load(pkg: String, jarPath: String): List<CatalogueSource> {
@@ -50,6 +53,7 @@ class ExtensionManager(private val maxLoadedExtensions: Int = 10) : AutoCloseabl
             loadedByPkg[pkg] = entry
             for (source in sources) {
                 sourceById[source.id] = source
+                knownSourceOrigins[source.id] = pkg to jarPath
             }
             return sources
         } catch (t: Throwable) {
@@ -59,23 +63,38 @@ class ExtensionManager(private val maxLoadedExtensions: Int = 10) : AutoCloseabl
     }
 
     @Synchronized
-    fun unload(pkg: String): Boolean {
+    fun unload(pkg: String): Boolean = unloadInternal(pkg, forgetOrigins = true)
+
+    private fun unloadInternal(pkg: String, forgetOrigins: Boolean): Boolean {
         val removed = loadedByPkg.remove(pkg) ?: return false
         for (source in removed.sources) {
             sourceById.remove(source.id)
+            if (forgetOrigins) {
+                knownSourceOrigins.remove(source.id)
+            }
         }
         runCatching { removed.classLoader.close() }
         return true
     }
 
     @Synchronized
-    fun getSource(sourceId: Long): CatalogueSource =
-        sourceById[sourceId] ?: throw IllegalArgumentException("Source not loaded: $sourceId")
+    fun getSource(sourceId: Long): CatalogueSource {
+        sourceById[sourceId]?.let { src ->
+            // Touch LRU order when accessed.
+            knownSourceOrigins[sourceId]?.let { (pkg, _) -> loadedByPkg[pkg] }
+            return src
+        }
+        val origin = knownSourceOrigins[sourceId]
+            ?: throw IllegalArgumentException("Source not loaded: $sourceId")
+        load(origin.first, origin.second)
+        return sourceById[sourceId]
+            ?: throw IllegalArgumentException("Source not loaded after reload: $sourceId")
+    }
 
     private fun evictIfNeeded() {
         while (loadedByPkg.size >= maxLoadedExtensions) {
             val eldestKey = loadedByPkg.entries.firstOrNull()?.key ?: break
-            unload(eldestKey)
+            unloadInternal(eldestKey, forgetOrigins = false)
         }
     }
 

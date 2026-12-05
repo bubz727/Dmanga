@@ -622,7 +622,12 @@ fn handle_filter_popup_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent
         }
         KeyCode::Char('r') | KeyCode::Char('R') => {
             app.source_filters = app.source_filters_default.clone();
-            app.status_line = "Filters reset to defaults.".to_string();
+            if let Some(src) = app.active_source.clone() {
+                worker.fetch_filters(src.id);
+                app.status_line = "Resetting & reloading source filters...".to_string();
+            } else {
+                app.status_line = "Filters reset to defaults.".to_string();
+            }
         }
         KeyCode::Char('a') | KeyCode::Char('A') => {
             app.input_mode = InputMode::Normal;

@@ -29,6 +29,25 @@ open class Context(private val prefsDir: File? = resolveDefaultPrefsDir()) {
 
     open fun getApplicationContext(): Context = this
 
+    open fun getPackageName(): String = "io.dmanga.runner"
+
+    open fun getCacheDir(): File {
+        val base = prefsDir?.parentFile ?: File(System.getProperty("java.io.tmpdir"), "dmanga")
+        return File(base, "cache").apply { mkdirs() }
+    }
+
+    open fun getExternalCacheDir(): File? = getCacheDir()
+
+    open fun getFilesDir(): File {
+        val base = prefsDir?.parentFile ?: File(System.getProperty("java.io.tmpdir"), "dmanga")
+        return File(base, "files").apply { mkdirs() }
+    }
+
+    open fun getDir(name: String, @Suppress("UNUSED_PARAMETER") mode: Int): File {
+        val base = prefsDir?.parentFile ?: File(System.getProperty("java.io.tmpdir"), "dmanga")
+        return File(base, sanitizeFileName(name)).apply { mkdirs() }
+    }
+
     open val resources: android.content.res.Resources
         get() = android.content.res.Resources.getSystem()
 

@@ -168,13 +168,36 @@ impl TuiWorker {
                                 let _ = tx.send(BgEvent::Error(e.to_string()));
                             }
                         }
-                        if let Ok(filters) = provider.filters(&src.id).await {
-                            let _ = tx.send(BgEvent::FiltersLoaded {
-                                source_id: src.id,
-                                filters,
-                            });
+                        match provider.filters(&src.id).await {
+                            Ok(filters) => {
+                                let _ = tx.send(BgEvent::FiltersLoaded {
+                                    source_id: src.id,
+                                    filters,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx.send(BgEvent::Status(format!(
+                                    "Loaded popular manga (filters unavailable: {e})"
+                                )));
+                            }
                         }
                     }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn fetch_filters(&self, source_id: String) {
+        let provider = Arc::clone(&self.provider);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            match provider.filters(&source_id).await {
+                Ok(filters) => {
+                    let _ = tx.send(BgEvent::FiltersLoaded { source_id, filters });
+                    let _ = tx.send(BgEvent::Status("Filters refreshed.".to_string()));
                 }
                 Err(e) => {
                     let _ = tx.send(BgEvent::Error(e.to_string()));

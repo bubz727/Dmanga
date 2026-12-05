@@ -48,6 +48,8 @@ pub struct WebViewLoadResult {
     pub session_id: String,
     pub html: String,
     pub script_result: Option<String>,
+    #[serde(default)]
+    pub script_error: Option<String>,
     pub intercepted_urls: Vec<String>,
     pub cookies: Vec<CookieRecord>,
     #[serde(default)]
@@ -242,6 +244,7 @@ impl CdpController {
             session_id,
             html,
             script_result: None,
+            script_error: None,
             intercepted_urls: intercepted,
             cookies,
             js_calls,
@@ -276,6 +279,14 @@ impl CdpController {
             Value::String(s) => serde_json::to_string(s).unwrap_or_else(|_| s.clone()),
             other => other.to_string(),
         });
+        let script_error = res.pointer("/result/exceptionDetails").map(|details| {
+            details
+                .pointer("/exception/description")
+                .and_then(Value::as_str)
+                .or_else(|| details.get("text").and_then(Value::as_str))
+                .unwrap_or("JavaScript exception")
+                .to_string()
+        });
 
         let wait = Duration::from_millis(wait_ms.clamp(200, 5_000));
         session.wait_for_js_calls(wait).await;
@@ -284,6 +295,7 @@ impl CdpController {
             session_id: session_id.to_string(),
             html: String::new(),
             script_result,
+            script_error,
             intercepted_urls: session.drain_observed_urls(),
             cookies: Vec::new(),
             js_calls: session.drain_js_calls(),

@@ -72,7 +72,7 @@ pub async fn run(
         .map(Path::to_path_buf)
         .or_else(discover_runner_jar)
         .context("dmanga-runner.jar not found; run 'dmanga doctor' for diagnostics")?;
-    let sidecar = Arc::new(JvmSidecar::spawn(
+    let sidecar = Arc::new(JvmSidecar::spawn_quiet(
         &runner_jar,
         Some(&store.paths().prefs_dir()),
         Some(cdp),

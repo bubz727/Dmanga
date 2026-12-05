@@ -73,22 +73,43 @@ pub struct JvmSidecar {
     runner_jar: PathBuf,
     prefs_dir: Option<PathBuf>,
     cdp: Option<Arc<CdpController>>,
+    quiet_stderr: bool,
     state: Mutex<SidecarState>,
     next_id: AtomicU64,
 }
 
 impl JvmSidecar {
-    /// Spawns `java -Xms64m -Xmx512m -jar <runner_jar>` and connects its stdio pipes.
+    /// Spawns `java -Xms64m -Xmx512m -jar <runner_jar>` with inherited `stderr` (for CLI mode).
     pub fn spawn(
         runner_jar: &Path,
         prefs_dir: Option<&Path>,
         cdp: Option<Arc<CdpController>>,
     ) -> Result<Self> {
-        let transport = spawn_transport(runner_jar, prefs_dir)?;
+        Self::spawn_inner(runner_jar, prefs_dir, cdp, false)
+    }
+
+    /// Spawns the JVM sidecar with `stderr` redirected to null so stray JVM stack traces
+    /// cannot corrupt the interactive `ratatui` alternate screen.
+    pub fn spawn_quiet(
+        runner_jar: &Path,
+        prefs_dir: Option<&Path>,
+        cdp: Option<Arc<CdpController>>,
+    ) -> Result<Self> {
+        Self::spawn_inner(runner_jar, prefs_dir, cdp, true)
+    }
+
+    fn spawn_inner(
+        runner_jar: &Path,
+        prefs_dir: Option<&Path>,
+        cdp: Option<Arc<CdpController>>,
+        quiet_stderr: bool,
+    ) -> Result<Self> {
+        let transport = spawn_transport(runner_jar, prefs_dir, quiet_stderr)?;
         Ok(Self {
             runner_jar: runner_jar.to_path_buf(),
             prefs_dir: prefs_dir.map(Path::to_path_buf),
             cdp,
+            quiet_stderr,
             state: Mutex::new(SidecarState {
                 transport: Some(transport),
                 restart_timestamps: VecDeque::new(),
@@ -259,6 +280,7 @@ impl JvmSidecar {
         state.transport = Some(spawn_transport(
             &self.runner_jar,
             self.prefs_dir.as_deref(),
+            self.quiet_stderr,
         )?);
 
         let to_reload: Vec<(String, PathBuf)> = state
@@ -300,7 +322,11 @@ impl Drop for JvmSidecar {
     }
 }
 
-fn spawn_transport(runner_jar: &Path, prefs_dir: Option<&Path>) -> Result<SidecarTransport> {
+fn spawn_transport(
+    runner_jar: &Path,
+    prefs_dir: Option<&Path>,
+    quiet_stderr: bool,
+) -> Result<SidecarTransport> {
     let mut cmd = Command::new("java");
     cmd.arg("-Xms64m").arg("-Xmx512m").arg("-XX:+UseG1GC");
     if let Some(dir) = prefs_dir {
@@ -310,7 +336,11 @@ fn spawn_transport(runner_jar: &Path, prefs_dir: Option<&Path>) -> Result<Sideca
         .arg(runner_jar)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(if quiet_stderr {
+            Stdio::null()
+        } else {
+            Stdio::inherit()
+        })
         .kill_on_drop(true);
 
     let mut child = cmd.spawn().map_err(DmangaError::SidecarSpawn)?;

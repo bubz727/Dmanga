@@ -9,8 +9,10 @@ import dmanga.runner.rpc.RpcRequest
 import dmanga.runner.rpc.RpcResponse
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
 import java.io.BufferedReader
@@ -84,10 +86,12 @@ fun main() {
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 private fun bootstrapInjekt(json: Json) {
     val app = Application()
     val network = NetworkHelper(app)
     Injekt.addSingleton(app)
     Injekt.addSingleton(network)
     Injekt.addSingleton(json)
+    Injekt.addSingleton<ProtoBuf>(ProtoBuf.Default)
 }

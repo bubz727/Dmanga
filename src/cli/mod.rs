@@ -74,6 +74,12 @@ Examples:
   dmanga update
   dmanga update --pre";
 
+const UNINSTALL_AFTER_HELP: &str = "\
+Examples:
+  dmanga uninstall
+  dmanga uninstall --purge
+  dmanga uninstall --purge --yes";
+
 /// Dmanga command-line interface.
 #[derive(Debug, Parser)]
 #[command(
@@ -246,6 +252,18 @@ pub enum Command {
         force: bool,
     },
 
+    /// Uninstall Dmanga from this system
+    #[command(after_help = UNINSTALL_AFTER_HELP)]
+    Uninstall {
+        /// Also remove cached extensions, config, preferences, and cookies
+        #[arg(long)]
+        purge: bool,
+
+        /// Skip confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+
     /// Diagnose JRE, JVM sidecar, catalog, browser, and data directory health
     Doctor,
 }
@@ -412,6 +430,9 @@ pub async fn run() -> Result<()> {
         Some(Command::Auth { url }) => commands::auth::handle(&store, &url).await,
         Some(Command::Update { check, pre, force }) => {
             commands::update::handle(check, pre, force).await
+        }
+        Some(Command::Uninstall { purge, yes }) => {
+            commands::uninstall::handle(store.paths(), purge, yes).await
         }
         Some(Command::Doctor) => commands::doctor::handle(&store, cli.runner_jar.as_deref()).await,
     }

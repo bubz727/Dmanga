@@ -79,15 +79,35 @@ pub fn format_chapter_number(num: f32) -> String {
     }
 }
 
+/// Formats a 1-based image index with at least `min_padding` zero-padded digits (`1..=6`),
+/// prefixed with an optional Windows-safe prefix (e.g. `"page_"` -> `"page_001"`).
+pub fn format_page_stem(
+    one_based_index: usize,
+    total_pages: usize,
+    prefix: &str,
+    min_padding: usize,
+) -> String {
+    let mut digits = min_padding.clamp(1, 6);
+    let mut threshold = 10usize.saturating_pow(digits as u32);
+    while total_pages >= threshold && digits < 9 {
+        digits += 1;
+        threshold = threshold.saturating_mul(10);
+    }
+    let clean_prefix: String = prefix
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'..='\x1f'
+            )
+        })
+        .collect();
+    format!("{clean_prefix}{one_based_index:0digits$}")
+}
+
 /// Formats a 1-based image index with at least 3 zero-padded digits (`001`, `002`, ..., `1000`).
 pub fn format_page_index(one_based_index: usize, total_pages: usize) -> String {
-    let mut digits = 3usize;
-    let mut threshold = 1000usize;
-    while total_pages >= threshold {
-        digits += 1;
-        threshold *= 10;
-    }
-    format!("{one_based_index:0digits$}")
+    format_page_stem(one_based_index, total_pages, "", 3)
 }
 
 #[cfg(test)]

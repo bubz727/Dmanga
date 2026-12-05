@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::downloader::export::{ImageFormat, OutputFormat};
 use crate::error::Result;
 use crate::repo::paths::write_atomic;
 
@@ -21,6 +22,14 @@ pub struct AppConfig {
     pub force_redownload: bool,
     /// Default language filter in the Extensions tab (`all`, `en`, `ja`, `id`).
     pub default_lang: String,
+    /// Optional filename prefix placed before the page number (e.g. `""` or `"page_"`).
+    pub page_prefix: String,
+    /// Minimum zero-padded digits for page numbers (`1..=6`, e.g. `3` -> `001`).
+    pub page_padding: usize,
+    /// Target image format for saved pages (`original`, `jpeg`, `png`, `webp`).
+    pub image_format: ImageFormat,
+    /// Chapter output container format (`folder`, `cbz`, `zip`, `sevenZ`, `pdf`).
+    pub output_format: OutputFormat,
 }
 
 impl Default for AppConfig {
@@ -32,6 +41,10 @@ impl Default for AppConfig {
             max_concurrent_chapters: 2,
             force_redownload: false,
             default_lang: "all".to_string(),
+            page_prefix: String::new(),
+            page_padding: 3,
+            image_format: ImageFormat::Original,
+            output_format: OutputFormat::Folder,
         }
     }
 }
@@ -41,6 +54,7 @@ impl AppConfig {
     pub fn normalize(&mut self) {
         self.concurrency = self.concurrency.clamp(1, 32);
         self.max_concurrent_chapters = self.max_concurrent_chapters.clamp(1, 8);
+        self.page_padding = self.page_padding.clamp(1, 6);
         if self.output_dir.as_os_str().is_empty() {
             self.output_dir = PathBuf::from("downloads");
         }
@@ -81,6 +95,10 @@ mod tests {
             max_concurrent_chapters: 0,
             force_redownload: true,
             default_lang: "id".to_string(),
+            page_prefix: "p_".to_string(),
+            page_padding: 12,
+            image_format: ImageFormat::Webp,
+            output_format: OutputFormat::Cbz,
         };
         cfg.save(&path).await.expect("save");
 
@@ -91,6 +109,10 @@ mod tests {
         assert_eq!(loaded.max_concurrent_chapters, 1);
         assert!(loaded.force_redownload);
         assert_eq!(loaded.default_lang, "id");
+        assert_eq!(loaded.page_prefix, "p_");
+        assert_eq!(loaded.page_padding, 6);
+        assert_eq!(loaded.image_format, ImageFormat::Webp);
+        assert_eq!(loaded.output_format, OutputFormat::Cbz);
         cfg.normalize();
         assert_eq!(cfg, loaded);
     }

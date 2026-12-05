@@ -13,7 +13,7 @@ Interactive TUI and CLI manga hub and downloader written in **Rust**, executing 
   - Manga Detail view with colored status badge, genre chips, scrollable synopsis (`J`/`K`), and chapter multi-select (`Space`, range `r`, all `a`, download `d`).
   - Extension Manager tab (`2`) for searching, filtering by language/status, installing, updating, removing, and syncing Keiyoushi extensions.
   - Live Download Queue tab (`3`) with per-chapter mini progress bars, spinners, and detailed gauge.
-  - Persistent Settings tab (`4`) saved atomically to `<data_dir>/config.json` (theme, download directory, image workers, max concurrent chapters, force re-download, default catalog language).
+  - Persistent Settings tab (`4`) saved atomically to `<data_dir>/config.json` (theme, download directory, output format Folder/CBZ/ZIP/7z/PDF, image format Original/JPEG/PNG/WebP, page filename prefix & zero-padding with live preview, image workers, max concurrent chapters, force re-download, default catalog language).
 - **Scriptable CLI (`clap`):**
   - Manage extensions (`ext sync/list/install/update/remove`), browse/search sources, inspect manga metadata (`info`), authenticate Cloudflare (`auth`), run diagnostics (`doctor`), and download chapters with range/latest filtering (`download`).
 - **Desktop Compatibility & Downloader Engine:**

@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::downloader::DownloadConfig;
+use crate::downloader::export::chapter_output_path;
 use crate::tui::state::{ActiveTab, AppState, DownloadJob, InputMode, JobStatus};
 use crate::tui::worker::TuiWorker;
 use crate::utils::filter::{effective_chapter_number, parse_ranges};
@@ -152,6 +153,10 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
         concurrency: app.config.concurrency,
         force: app.config.force_redownload,
         via_provider: false,
+        page_prefix: app.config.page_prefix.clone(),
+        page_padding: app.config.page_padding,
+        image_format: app.config.image_format,
+        output_format: app.config.output_format,
     };
 
     let mut count = 0usize;
@@ -160,6 +165,7 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
             let job_id = app.next_job_id;
             app.next_job_id += 1;
             let chapter_dir = manga_dir.join(format_chapter_folder(&ch));
+            let display_path = chapter_output_path(&chapter_dir, download_config.output_format);
             app.jobs.push(DownloadJob {
                 id: job_id,
                 manga_title: manga_title.clone(),
@@ -169,7 +175,7 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
                 skipped_pages: 0,
                 failed_pages: 0,
                 status: JobStatus::Queued,
-                output_dir: chapter_dir.clone(),
+                output_dir: display_path,
             });
             worker.enqueue_download(
                 job_id,

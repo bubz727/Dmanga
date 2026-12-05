@@ -1,3 +1,5 @@
+pub mod export;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,12 +11,15 @@ use reqwest::header::{COOKIE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use tokio::sync::Semaphore;
 
 use crate::cdp::cookies::CookieStore;
+use crate::downloader::export::{
+    ImageFormat, OutputFormat, chapter_output_path, convert_image_bytes, package_chapter,
+};
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
 use crate::provider::ExtensionProvider;
 use crate::repo::catalog::normalize_host;
 use crate::utils::image::detect_image_extension;
-use crate::utils::naming::format_page_index;
+use crate::utils::naming::format_page_stem;
 
 const STALL_CHUNK_TIMEOUT_SECS: u64 = 20;
 const MAX_PAGE_RETRIES: usize = 3;
@@ -26,6 +31,10 @@ pub struct DownloadConfig {
     pub concurrency: usize,
     pub force: bool,
     pub via_provider: bool,
+    pub page_prefix: String,
+    pub page_padding: usize,
+    pub image_format: ImageFormat,
+    pub output_format: OutputFormat,
 }
 
 impl Default for DownloadConfig {
@@ -34,6 +43,10 @@ impl Default for DownloadConfig {
             concurrency: 10,
             force: false,
             via_provider: false,
+            page_prefix: String::new(),
+            page_padding: 3,
+            image_format: ImageFormat::Original,
+            output_format: OutputFormat::Folder,
         }
     }
 }
@@ -79,9 +92,22 @@ impl Downloader {
         P: ExtensionProvider + 'static,
         F: Fn(usize, usize, &str) + Send + Sync + 'static,
     {
+        let total = pages.len();
+        if config.output_format != OutputFormat::Folder && !config.force {
+            let archive_path = chapter_output_path(chapter_dir, config.output_format);
+            if tokio::fs::try_exists(&archive_path).await.unwrap_or(false) {
+                on_progress(total, total, "skipped");
+                return Ok(ChapterDownloadStats {
+                    total,
+                    downloaded: 0,
+                    skipped: total,
+                    failed: 0,
+                });
+            }
+        }
+
         tokio::fs::create_dir_all(chapter_dir).await?;
 
-        let total = pages.len();
         let workers = config.concurrency.clamp(1, 32);
         let semaphore = Arc::new(Semaphore::new(workers));
         let downloaded = Arc::new(AtomicUsize::new(0));
@@ -105,6 +131,9 @@ impl Downloader {
             let chapter_dir = chapter_dir.to_path_buf();
             let force = config.force;
             let via_provider = config.via_provider;
+            let page_prefix = config.page_prefix.clone();
+            let page_padding = config.page_padding;
+            let image_format = config.image_format;
             let downloaded = Arc::clone(&downloaded);
             let skipped = Arc::clone(&skipped);
             let failed = Arc::clone(&failed);
@@ -113,7 +142,7 @@ impl Downloader {
 
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
-                let stem = format_page_index(idx + 1, total);
+                let stem = format_page_stem(idx + 1, total, &page_prefix, page_padding);
 
                 if !force && find_existing_image(&chapter_dir, &stem).await.is_some() {
                     skipped.fetch_add(1, Ordering::Relaxed);
@@ -131,6 +160,7 @@ impl Downloader {
                     &chapter_dir,
                     &stem,
                     via_provider,
+                    image_format,
                 )
                 .await;
 
@@ -152,11 +182,20 @@ impl Downloader {
             let _ = handle.await;
         }
 
+        let failed_count = failed.load(Ordering::Relaxed);
+        if config.output_format != OutputFormat::Folder && failed_count == 0 && total > 0 {
+            let dir_owned = chapter_dir.to_path_buf();
+            let fmt = config.output_format;
+            tokio::task::spawn_blocking(move || package_chapter(&dir_owned, fmt))
+                .await
+                .map_err(|e| DmangaError::CorruptedArtifact(format!("packager panicked: {e}")))??;
+        }
+
         Ok(ChapterDownloadStats {
             total,
             downloaded: downloaded.load(Ordering::Relaxed),
             skipped: skipped.load(Ordering::Relaxed),
-            failed: failed.load(Ordering::Relaxed),
+            failed: failed_count,
         })
     }
 }
@@ -171,6 +210,7 @@ async fn fetch_and_save_page<P: ExtensionProvider>(
     chapter_dir: &Path,
     stem: &str,
     force_provider: bool,
+    image_format: ImageFormat,
 ) -> Result<()> {
     let part_path = chapter_dir.join(format!("{stem}.part"));
     let image_url = page.image_url.as_deref().unwrap_or(&page.url);
@@ -194,14 +234,21 @@ async fn fetch_and_save_page<P: ExtensionProvider>(
 
         match attempt_res {
             Ok(bytes) => {
-                let ext = detect_image_extension(&bytes).ok_or_else(|| {
+                let detected_ext = detect_image_extension(&bytes).ok_or_else(|| {
                     DmangaError::CorruptedArtifact(format!(
                         "page {stem} is not a valid image ({} bytes)",
                         bytes.len()
                     ))
                 })?;
+                let (out_bytes, ext) = tokio::task::spawn_blocking(move || {
+                    convert_image_bytes(bytes, detected_ext, image_format)
+                })
+                .await
+                .map_err(|e| {
+                    DmangaError::CorruptedArtifact(format!("image worker failed: {e}"))
+                })??;
 
-                tokio::fs::write(&part_path, &bytes).await?;
+                tokio::fs::write(&part_path, &out_bytes).await?;
                 let final_path = chapter_dir.join(format!("{stem}.{ext}"));
                 #[cfg(windows)]
                 if tokio::fs::try_exists(&final_path).await.unwrap_or(false) {

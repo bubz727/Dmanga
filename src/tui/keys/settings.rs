@@ -7,7 +7,7 @@ use crate::tui::state::{AppState, InputMode, LANG_FILTERS};
 use crate::tui::theme;
 use crate::tui::worker::TuiWorker;
 
-const SETTING_COUNT: usize = 6;
+const SETTING_COUNT: usize = 10;
 
 pub fn handle_settings_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
     match key.code {
@@ -21,14 +21,17 @@ pub fn handle_settings_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent
         KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
             adjust_setting(app, worker, true);
         }
-        KeyCode::Enter => {
-            if app.selected_setting_idx == 1 {
+        KeyCode::Enter => match app.selected_setting_idx {
+            1 => {
                 app.output_dir_input = app.output_root.display().to_string();
                 app.input_mode = InputMode::SettingsOutputDir;
-            } else {
-                adjust_setting(app, worker, true);
             }
-        }
+            4 => {
+                app.page_prefix_input = app.config.page_prefix.clone();
+                app.input_mode = InputMode::SettingsPagePrefix;
+            }
+            _ => adjust_setting(app, worker, true),
+        },
         KeyCode::Char('r') | KeyCode::Char('R') => {
             let defaults = AppConfig::default();
             app.config = defaults.clone();
@@ -59,12 +62,38 @@ pub fn handle_output_dir_input(app: &mut AppState, worker: &TuiWorker, key: KeyE
                 app.output_root = path.clone();
                 app.config.output_dir = path;
                 worker.save_config(app.config.clone());
-                app.status_line = format!("Download directory set to '{}'.", trimmed);
+                app.status_line = format!("Download directory set to '{trimmed}'.");
             }
             app.input_mode = InputMode::Normal;
             app.output_dir_input.clear();
         }
         KeyCode::Char(c) => app.output_dir_input.push(c),
+        _ => {}
+    }
+}
+
+pub fn handle_page_prefix_input(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
+    match key.code {
+        KeyCode::Esc => {
+            app.input_mode = InputMode::Normal;
+            app.page_prefix_input.clear();
+        }
+        KeyCode::Backspace => {
+            app.page_prefix_input.pop();
+        }
+        KeyCode::Enter => {
+            app.config.page_prefix = app.page_prefix_input.clone();
+            worker.save_config(app.config.clone());
+            let label = if app.config.page_prefix.is_empty() {
+                "(none)".to_string()
+            } else {
+                format!("'{}'", app.config.page_prefix)
+            };
+            app.status_line = format!("Page prefix set to {label}.");
+            app.input_mode = InputMode::Normal;
+            app.page_prefix_input.clear();
+        }
+        KeyCode::Char(c) => app.page_prefix_input.push(c),
         _ => {}
     }
 }
@@ -85,6 +114,29 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, forward: bool) {
             app.input_mode = InputMode::SettingsOutputDir;
         }
         2 => {
+            app.config.output_format = app.config.output_format.step(forward);
+            worker.save_config(app.config.clone());
+            app.status_line = format!("Output format: {}", app.config.output_format.label());
+        }
+        3 => {
+            app.config.image_format = app.config.image_format.step(forward);
+            worker.save_config(app.config.clone());
+            app.status_line = format!("Image format: {}", app.config.image_format.label());
+        }
+        4 => {
+            app.page_prefix_input = app.config.page_prefix.clone();
+            app.input_mode = InputMode::SettingsPagePrefix;
+        }
+        5 => {
+            app.config.page_padding = if forward {
+                (app.config.page_padding + 1).min(6)
+            } else {
+                app.config.page_padding.saturating_sub(1).max(1)
+            };
+            worker.save_config(app.config.clone());
+            app.status_line = format!("Page zero-padding: {} digits", app.config.page_padding);
+        }
+        6 => {
             app.config.concurrency = if forward {
                 (app.config.concurrency + 1).min(32)
             } else {
@@ -93,7 +145,7 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, forward: bool) {
             worker.save_config(app.config.clone());
             app.status_line = format!("Image workers per chapter: {}", app.config.concurrency);
         }
-        3 => {
+        7 => {
             app.config.max_concurrent_chapters = if forward {
                 (app.config.max_concurrent_chapters + 1).min(8)
             } else {
@@ -106,7 +158,7 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, forward: bool) {
                 app.config.max_concurrent_chapters
             );
         }
-        4 => {
+        8 => {
             app.config.force_redownload = !app.config.force_redownload;
             worker.save_config(app.config.clone());
             app.status_line = format!(
@@ -118,7 +170,7 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, forward: bool) {
                 }
             );
         }
-        5 => {
+        9 => {
             let cur = LANG_FILTERS
                 .iter()
                 .position(|l| l.eq_ignore_ascii_case(&app.config.default_lang))

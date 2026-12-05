@@ -158,10 +158,15 @@ pub async fn handle_download(
     );
 
     let downloader = Downloader::new(cookies)?;
+    let saved_cfg = crate::repo::config::AppConfig::load(&store.paths().config_json()).await;
     let config = DownloadConfig {
         concurrency,
         force,
         via_provider,
+        page_prefix: saved_cfg.page_prefix,
+        page_padding: saved_cfg.page_padding,
+        image_format: saved_cfg.image_format,
+        output_format: saved_cfg.output_format,
     };
 
     for (idx, ch) in selected.iter().enumerate() {

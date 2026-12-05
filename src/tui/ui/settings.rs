@@ -7,13 +7,14 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use crate::tui::state::{AppState, InputMode};
 use crate::tui::theme::Theme;
 use crate::tui::ui::widgets::{SELECT_SYMBOL, chip, panel, title_line};
+use crate::utils::naming::format_page_stem;
 
-pub const SETTING_COUNT: usize = 6;
+pub const SETTING_COUNT: usize = 10;
 
 pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(10), Constraint::Length(5)])
+        .constraints([Constraint::Min(12), Constraint::Length(6)])
         .split(area);
 
     let editing_dir = app.input_mode == InputMode::SettingsOutputDir;
@@ -29,10 +30,40 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
         ))
     };
 
+    let editing_prefix = app.input_mode == InputMode::SettingsPagePrefix;
+    let prefix_value = if editing_prefix {
+        Line::from(vec![
+            Span::styled(app.page_prefix_input.clone(), Style::default().fg(t.accent)),
+            Span::styled("\u{2588}", Style::default().fg(t.accent_alt)),
+        ])
+    } else if app.config.page_prefix.is_empty() {
+        Line::from(Span::styled("(none)", t.dim()))
+    } else {
+        Line::from(Span::styled(
+            app.config.page_prefix.clone(),
+            Style::default().fg(t.accent),
+        ))
+    };
+
     let force_badge = if app.config.force_redownload {
         chip(t, "on", t.warning)
     } else {
         chip(t, "off", t.muted)
+    };
+
+    let preview_ext = app.config.image_format.extension().unwrap_or("jpg");
+    let active_prefix = if editing_prefix {
+        app.page_prefix_input.as_str()
+    } else {
+        app.config.page_prefix.as_str()
+    };
+    let preview_file = format!(
+        "{}.{preview_ext}",
+        format_page_stem(1, 25, active_prefix, app.config.page_padding)
+    );
+    let preview_container = match app.config.output_format.extension() {
+        Some(ext) => format!("Ch 1.{ext}  ({preview_file}, ...)"),
+        None => format!("Ch 1/{preview_file}"),
     };
 
     let rows = vec![
@@ -48,6 +79,35 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
             Cell::from("Download directory"),
             Cell::from(output_value),
             Cell::from("Press Enter to edit target folder").style(t.dim()),
+        ]),
+        Row::new(vec![
+            Cell::from("Output format"),
+            Cell::from(Line::from(Span::styled(
+                format!("< {} >", app.config.output_format.label()),
+                Style::default().fg(t.accent_alt),
+            ))),
+            Cell::from("Folder, CBZ, ZIP, 7z, or PDF per chapter").style(t.dim()),
+        ]),
+        Row::new(vec![
+            Cell::from("Image format"),
+            Cell::from(Line::from(Span::styled(
+                format!("< {} >", app.config.image_format.label()),
+                Style::default().fg(t.accent),
+            ))),
+            Cell::from("Original (site default), JPEG, PNG, or WebP").style(t.dim()),
+        ]),
+        Row::new(vec![
+            Cell::from("Page prefix"),
+            Cell::from(prefix_value),
+            Cell::from("Text before page number (Enter to edit, e.g. page_)").style(t.dim()),
+        ]),
+        Row::new(vec![
+            Cell::from("Page zero-padding"),
+            Cell::from(Line::from(Span::styled(
+                format!("< {} digits >", app.config.page_padding),
+                Style::default().fg(t.accent),
+            ))),
+            Cell::from("Minimum zero-padded digits (1-6, e.g. 3 -> 001)").style(t.dim()),
         ]),
         Row::new(vec![
             Cell::from("Image workers"),
@@ -88,7 +148,7 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
         rows,
         [
             Constraint::Length(22),
-            Constraint::Percentage(34),
+            Constraint::Percentage(30),
             Constraint::Min(20),
         ],
     )
@@ -103,11 +163,15 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
 
     let info_lines = vec![
         Line::from(vec![
-            Span::styled("Config file  ", t.dim()),
+            Span::styled("Output preview  ", t.dim()),
+            Span::styled(preview_container, Style::default().fg(t.accent_alt)),
+        ]),
+        Line::from(vec![
+            Span::styled("Config file     ", t.dim()),
             Span::raw(app.config_path.display().to_string()),
         ]),
         Line::from(vec![
-            Span::styled("Status       ", t.dim()),
+            Span::styled("Status          ", t.dim()),
             Span::styled(
                 "Changes are saved automatically to config.json.",
                 Style::default().fg(t.success),
@@ -115,7 +179,7 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
         ]),
     ];
     let info = Paragraph::new(info_lines)
-        .block(panel(t, title_line(t, "Storage", false), false))
+        .block(panel(t, title_line(t, "Preview & Storage", false), false))
         .style(t.base());
     frame.render_widget(info, chunks[1]);
 }

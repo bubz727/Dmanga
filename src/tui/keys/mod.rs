@@ -8,7 +8,9 @@ use crate::tui::keys::browse::{
     handle_browse_key, handle_filter_popup_key, handle_filter_text_input, handle_search_input,
 };
 use crate::tui::keys::detail::{handle_detail_key, handle_range_input};
-use crate::tui::keys::settings::{handle_output_dir_input, handle_settings_key};
+use crate::tui::keys::settings::{
+    handle_output_dir_input, handle_page_prefix_input, handle_settings_key,
+};
 use crate::tui::state::{ActiveTab, AppState, InputMode, LANG_FILTERS};
 use crate::tui::worker::TuiWorker;
 
@@ -41,6 +43,10 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
         }
         InputMode::SettingsOutputDir => {
             handle_output_dir_input(app, worker, key);
+            return false;
+        }
+        InputMode::SettingsPagePrefix => {
+            handle_page_prefix_input(app, worker, key);
             return false;
         }
         InputMode::Normal => {}

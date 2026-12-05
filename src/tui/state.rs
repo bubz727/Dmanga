@@ -42,6 +42,7 @@ pub enum InputMode {
     FilterPopup,
     FilterText,
     SettingsOutputDir,
+    SettingsPagePrefix,
 }
 
 /// Filter mode for the Extensions tab.
@@ -200,6 +201,7 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub selected_setting_idx: usize,
     pub output_dir_input: String,
+    pub page_prefix_input: String,
 }
 
 pub const LANG_FILTERS: &[&str] = &["all", "en", "ja", "id"];
@@ -253,6 +255,7 @@ impl AppState {
             config_path,
             selected_setting_idx: 0,
             output_dir_input: String::new(),
+            page_prefix_input: String::new(),
         }
     }
 

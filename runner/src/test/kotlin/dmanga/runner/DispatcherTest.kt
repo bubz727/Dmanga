@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.net.Uri
+import android.text.Html
+import android.util.Base64
 import dmanga.runner.loader.ExtensionManager
 import dmanga.runner.rpc.Dispatcher
 import dmanga.runner.rpc.RpcRequest
@@ -101,5 +103,15 @@ class DispatcherTest {
         assertEquals(1, decoded.height)
         assertEquals(blue, decoded.getPixel(0, 0))
         assertEquals(red, decoded.getPixel(1, 0))
+    }
+
+    @Test
+    fun base64AndHtmlShimsWork() {
+        val encoded = Base64.encodeToString("hello+world/test".toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING)
+        val decoded = String(Base64.decode(encoded, Base64.URL_SAFE))
+        assertEquals("hello+world/test", decoded)
+
+        val plain = Html.fromHtml("<b>Solo &amp; Leveling</b><br/>Ch. 1", Html.FROM_HTML_MODE_LEGACY).toString()
+        assertEquals("Solo & Leveling Ch. 1", plain)
     }
 }

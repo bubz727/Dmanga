@@ -175,6 +175,7 @@ async fn fetch_and_save_page<P: ExtensionProvider>(
     let part_path = chapter_dir.join(format!("{stem}.part"));
     let image_url = page.image_url.as_deref().unwrap_or(&page.url);
     let can_direct = !force_provider
+        && !page.requires_provider_fetch
         && (image_url.starts_with("http://") || image_url.starts_with("https://"));
 
     for attempt in 0..MAX_PAGE_RETRIES {
@@ -323,6 +324,18 @@ mod tests {
         async fn load_extension(&self, _pkg: &str, _artifact_path: &Path) -> Result<Vec<SourceInfo>> {
             Ok(vec![])
         }
+        async fn popular(&self, _source_id: &str, _page: u32) -> Result<MangasPage> {
+            Ok(MangasPage {
+                mangas: vec![],
+                has_next_page: false,
+            })
+        }
+        async fn latest(&self, _source_id: &str, _page: u32) -> Result<MangasPage> {
+            Ok(MangasPage {
+                mangas: vec![],
+                has_next_page: false,
+            })
+        }
         async fn search(&self, _source_id: &str, _query: &str, _page: u32) -> Result<MangasPage> {
             Ok(MangasPage {
                 mangas: vec![],
@@ -360,12 +373,14 @@ mod tests {
                 url: "/p1".to_string(),
                 image_url: Some("/data/p1.png".to_string()),
                 headers: Default::default(),
+                requires_provider_fetch: false,
             },
             Page {
                 index: 1,
                 url: "/p2".to_string(),
                 image_url: Some("/data/p2.png".to_string()),
                 headers: Default::default(),
+                requires_provider_fetch: false,
             },
         ];
 

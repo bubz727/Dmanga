@@ -183,6 +183,7 @@ class Dispatcher(
         } else {
             emptyMap()
         }
+        val needsProviderFetch = source is HttpSource && hasCustomImageInterceptor(source)
         val pages = source.getPageList(chapter).mapIndexed { idx, page ->
             val resolvedImageUrl = if (page.imageUrl == null && source is HttpSource) {
                 runCatching { source.getImageUrl(page) }.getOrNull()
@@ -194,9 +195,23 @@ class Dispatcher(
                 url = page.url,
                 imageUrl = resolvedImageUrl,
                 headers = sourceHeaders,
+                requiresProviderFetch = needsProviderFetch,
             )
         }
         return json.encodeToJsonElement(PagesResult(pages))
+    }
+
+    /**
+     * Detects whether the extension registers its own OkHttp interceptor (such as GigaViewer,
+     * Comici, or Comic-Walker image descramblers) inside its isolated classloader.
+     */
+    private fun hasCustomImageInterceptor(source: HttpSource): Boolean {
+        val extLoader = source.javaClass.classLoader ?: return false
+        val allInterceptors = source.client.interceptors + source.client.networkInterceptors
+        return allInterceptors.any { interceptor ->
+            val cls = interceptor.javaClass
+            cls.classLoader === extLoader && !cls.name.startsWith("keiyoushi.")
+        }
     }
 
     /**

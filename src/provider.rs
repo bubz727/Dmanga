@@ -16,6 +16,18 @@ pub trait ExtensionProvider: Send + Sync {
         artifact_path: &Path,
     ) -> impl Future<Output = Result<Vec<SourceInfo>>> + Send;
 
+    fn popular(
+        &self,
+        source_id: &str,
+        page: u32,
+    ) -> impl Future<Output = Result<MangasPage>> + Send;
+
+    fn latest(
+        &self,
+        source_id: &str,
+        page: u32,
+    ) -> impl Future<Output = Result<MangasPage>> + Send;
+
     fn search(
         &self,
         source_id: &str,

@@ -15,6 +15,41 @@ use crate::repo::ExtensionStore;
 use crate::utils::filter::select_chapters;
 use crate::utils::naming::{format_chapter_folder, sanitize_path_component};
 
+pub async fn handle_browse(
+    store: &ExtensionStore,
+    runner_override: Option<&Path>,
+    ext_name: &str,
+    latest: bool,
+    preferred_lang: Option<&str>,
+    page: u32,
+) -> Result<()> {
+    let installed = ensure_extension_by_name(store, ext_name).await?;
+    let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
+    let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
+
+    let sources = provider
+        .load_extension(&installed.package_name, &installed.jar_path)
+        .await?;
+    let source = pick_source(&sources, preferred_lang)?;
+
+    let mode = if latest { "Latest" } else { "Popular" };
+    let results = if latest {
+        provider.latest(&source.id, page).await?
+    } else {
+        provider.popular(&source.id, page).await?
+    };
+    println!(
+        "{mode} manga on {} ({}) [page {}, hasNext={}]:",
+        source.name, source.lang, page, results.has_next_page
+    );
+    for (idx, manga) in results.mangas.iter().enumerate() {
+        println!("{:>2}. {}  [{}]", idx + 1, manga.title, manga.url);
+    }
+
+    sidecar.shutdown().await;
+    Ok(())
+}
+
 pub async fn handle_search(
     store: &ExtensionStore,
     runner_override: Option<&Path>,

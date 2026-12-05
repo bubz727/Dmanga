@@ -94,4 +94,8 @@ pub struct Page {
     pub image_url: Option<String>,
     #[serde(default)]
     pub headers: std::collections::HashMap<String, String>,
+    /// True when the extension attaches a custom image interceptor (e.g. tile descrambling)
+    /// so the downloader must route image fetching through `ExtensionProvider::fetch_image`.
+    #[serde(default)]
+    pub requires_provider_fetch: bool,
 }

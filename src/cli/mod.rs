@@ -34,6 +34,25 @@ pub enum Command {
         action: ExtAction,
     },
 
+    /// Browse popular or latest manga from an extension.
+    Browse {
+        /// Extension name or package ID (auto-installed if not yet cached).
+        #[arg(short = 'e', long = "ext")]
+        extension: String,
+
+        /// Browse latest updates instead of popular manga.
+        #[arg(long)]
+        latest: bool,
+
+        /// Preferred source language code (e.g. en, ja, id).
+        #[arg(short = 'l', long)]
+        lang: Option<String>,
+
+        /// Result page number (1-indexed).
+        #[arg(short = 'p', long, default_value_t = 1)]
+        page: u32,
+    },
+
     /// Search manga using an extension by name or package ID.
     Search {
         /// Search query string.
@@ -157,6 +176,22 @@ pub async fn run() -> Result<()> {
 
     match cli.command {
         Command::Ext { action } => ext::handle(&store, action).await,
+        Command::Browse {
+            extension,
+            latest,
+            lang,
+            page,
+        } => {
+            manga::handle_browse(
+                &store,
+                cli.runner_jar.as_deref(),
+                &extension,
+                latest,
+                lang.as_deref(),
+                page,
+            )
+            .await
+        }
         Command::Search {
             query,
             extension,

@@ -36,6 +36,30 @@ impl ExtensionProvider for KeiyoushiJvmProvider {
         Ok(res.sources)
     }
 
+    async fn popular(&self, source_id: &str, page: u32) -> Result<MangasPage> {
+        self.sidecar
+            .call(
+                "source.popular",
+                json!({
+                    "sourceId": source_id,
+                    "page": page,
+                }),
+            )
+            .await
+    }
+
+    async fn latest(&self, source_id: &str, page: u32) -> Result<MangasPage> {
+        self.sidecar
+            .call(
+                "source.latest",
+                json!({
+                    "sourceId": source_id,
+                    "page": page,
+                }),
+            )
+            .await
+    }
+
     async fn search(&self, source_id: &str, query: &str, page: u32) -> Result<MangasPage> {
         self.sidecar
             .call(

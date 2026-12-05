@@ -103,6 +103,7 @@ data class PageDto(
     val url: String,
     val imageUrl: String? = null,
     val headers: Map<String, String> = emptyMap(),
+    val requiresProviderFetch: Boolean = false,
 )
 
 @Serializable

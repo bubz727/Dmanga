@@ -141,14 +141,16 @@ impl CdpController {
         html_data: Option<&str>,
         js_interfaces: &HashMap<String, Vec<String>>,
     ) -> Result<WebViewLoadResult> {
-        let host = normalize_host(url)?;
+        let host = normalize_host(url).ok();
         let mut session = CdpBrowserSession::launch(&self.profile_dir, true).await?;
 
         session.send_cdp("Page.enable", json!({})).await?;
         session.send_cdp("Network.enable", json!({})).await?;
         session.send_cdp("Runtime.enable", json!({})).await?;
 
-        if let Some(saved) = self.cookie_store.get_session(&host).await {
+        if let Some(ref h) = host
+            && let Some(saved) = self.cookie_store.get_session(h).await
+        {
             session.inject_cookies(url, &saved.cookies).await;
         }
         if !headers.is_empty() {
@@ -198,12 +200,18 @@ impl CdpController {
             .unwrap_or_default()
             .to_string();
 
-        let cookies = session.fetch_cookies(url).await.unwrap_or_default();
-        if !cookies.is_empty() {
+        let cookies = if host.is_some() {
+            session.fetch_cookies(url).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if let Some(ref h) = host
+            && !cookies.is_empty()
+        {
             let _ = self
                 .cookie_store
                 .save_session(
-                    &host,
+                    h,
                     DomainSession {
                         user_agent: None,
                         cookies: cookies.clone(),

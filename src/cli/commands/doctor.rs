@@ -5,13 +5,11 @@ use tokio::process::Command;
 
 use crate::bridge::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
+use crate::cli::ui::spinner::Spinner;
 use crate::repo::ExtensionStore;
 
 /// Runs environment and runtime diagnostics (`dmanga doctor`).
 pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> Result<()> {
-    println!("Dmanga Environment Diagnostics");
-    println!("------------------------------");
-
     // 1. Data directory check
     match store.paths().ensure_dirs().await {
         Ok(()) => println!("[OK]   Data directory : {}", store.paths().root().display()),
@@ -20,7 +18,10 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
 
     // 2. Java JRE check
     let java_bin = discover_java_binary();
-    match Command::new(&java_bin).arg("-version").output().await {
+    let java_spinner = Spinner::start("Checking Java runtime...");
+    let java_res = Command::new(&java_bin).arg("-version").output().await;
+    java_spinner.finish();
+    match java_res {
         Ok(out) if out.status.success() => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let first_line = stderr.lines().next().unwrap_or("java detected").trim();
@@ -47,18 +48,25 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
     match runner_jar {
         Some(jar) if jar.is_file() => {
             println!("[OK]   Runner JAR     : {}", jar.display());
-            match JvmSidecar::spawn(&jar, Some(&store.paths().prefs_dir()), None) {
+            let spinner = Spinner::start("Checking JVM sidecar...");
+            let spawn_res = JvmSidecar::spawn_quiet(&jar, Some(&store.paths().prefs_dir()), None);
+            match spawn_res {
                 Ok(sidecar) => {
-                    match sidecar.ping().await {
+                    let ping_res = sidecar.ping().await;
+                    sidecar.shutdown().await;
+                    spinner.finish();
+                    match ping_res {
                         Ok(ping) => println!(
                             "[OK]   JVM sidecar    : status={} jvm={} extLib={}",
                             ping.status, ping.jvm_version, ping.ext_lib
                         ),
                         Err(e) => println!("[FAIL] JVM sidecar    : ping failed ({e})"),
                     }
-                    sidecar.shutdown().await;
                 }
-                Err(e) => println!("[FAIL] JVM sidecar    : spawn failed ({e})"),
+                Err(e) => {
+                    spinner.finish();
+                    println!("[FAIL] JVM sidecar    : spawn failed ({e})");
+                }
             }
         }
         Some(jar) => println!(

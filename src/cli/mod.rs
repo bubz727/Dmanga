@@ -1,29 +1,98 @@
-mod doctor;
-mod ext;
-mod manga;
+mod commands;
+mod ui;
 
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::builder::styling::Styles;
+use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::repo::ExtensionStore;
 use crate::repo::paths::AppPaths;
+
+const ROOT_HELP_TEMPLATE: &str = "{all-args}{after-help}";
+const SUBCOMMAND_HELP_TEMPLATE: &str = "{about-with-newline}\n{all-args}{after-help}";
+
+const ROOT_AFTER_HELP: &str = "\
+Examples:
+  dmanga                                 Launch the interactive TUI
+  dmanga ext sync                        Sync the Keiyoushi extension catalog
+  dmanga ext install mangadex            Install an extension by name or package ID
+  dmanga search \"one piece\"              Search across all installed extensions
+  dmanga info <url>                      Show manga details and chapter preview
+  dmanga download <url> --latest 5       Download the latest 5 chapters
+  dmanga read <url> --chapter 1          Open chapter 1 in the built-in reader
+  dmanga update --check                  Check for a newer Dmanga release
+  dmanga doctor                          Check JRE, sidecar, catalog, and browser health
+
+Run 'dmanga <command> --help' for more details on a specific command.";
+
+const EXT_AFTER_HELP: &str = "\
+Examples:
+  dmanga ext sync
+  dmanga ext list --installed
+  dmanga ext list --lang en --search mangadex
+  dmanga ext install mangadex
+  dmanga ext update
+  dmanga ext remove mangadex";
+
+const BROWSE_AFTER_HELP: &str = "\
+Examples:
+  dmanga browse -e mangadex
+  dmanga browse -e mangadex --latest -l en -p 2";
+
+const SEARCH_AFTER_HELP: &str = "\
+Examples:
+  dmanga search \"frieren\"
+  dmanga search \"frieren\" -e mangadex -l en";
+
+const INFO_AFTER_HELP: &str = "\
+Examples:
+  dmanga info https://mangadex.org/title/...
+  dmanga info https://mangadex.org/title/... -l id";
+
+const DOWNLOAD_AFTER_HELP: &str = "\
+Examples:
+  dmanga download <url> --range 1-10
+  dmanga download <url> --range \"1-5,10,14.5\" -o ./library
+  dmanga download <url> --latest 3 -c 8
+  dmanga download <url> --latest 1 --via-provider --force";
+
+const READ_AFTER_HELP: &str = "\
+Examples:
+  dmanga read <url>
+  dmanga read <url> --chapter 12 -l en
+  dmanga read <url> --chapter 1 -o ./downloads";
+
+const AUTH_AFTER_HELP: &str = "\
+Examples:
+  dmanga auth https://example.com";
+
+const UPDATE_AFTER_HELP: &str = "\
+Examples:
+  dmanga update --check
+  dmanga update
+  dmanga update --pre";
 
 /// Dmanga command-line interface.
 #[derive(Debug, Parser)]
 #[command(
     name = "dmanga",
     version,
-    about = "Manga hub and downloader powered by Keiyoushi extensions"
+    about = "",
+    long_about = None,
+    after_help = ROOT_AFTER_HELP,
+    color = ColorChoice::Never,
+    styles = Styles::plain(),
+    propagate_version = false,
 )]
 pub struct Cli {
-    /// Override path to dmanga-runner.jar.
-    #[arg(long, global = true)]
+    /// Override path to dmanga-runner.jar
+    #[arg(long, global = true, value_name = "PATH", help_heading = "Global Options")]
     pub runner_jar: Option<PathBuf>,
 
-    /// Optional output directory override for the interactive TUI (defaults to saved config).
-    #[arg(short = 'o', long)]
+    /// Output directory override for the interactive TUI (defaults to saved config)
+    #[arg(short = 'o', long, value_name = "DIR")]
     pub output: Option<PathBuf>,
 
     #[command(subcommand)]
@@ -32,180 +101,240 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Manage Keiyoushi extensions (sync, list, install, update, remove).
+    /// Manage Keiyoushi extensions (sync, list, install, update, remove)
+    #[command(after_help = EXT_AFTER_HELP)]
     Ext {
         #[command(subcommand)]
         action: ExtAction,
     },
 
-    /// Browse popular or latest manga from an extension.
+    /// Browse popular or latest manga from an extension
+    #[command(after_help = BROWSE_AFTER_HELP)]
     Browse {
-        /// Extension name or package ID (auto-installed if not yet cached).
-        #[arg(short = 'e', long = "ext")]
+        /// Extension name or package ID (auto-installed if missing)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: String,
 
-        /// Browse latest updates instead of popular manga.
+        /// Show latest updates instead of popular manga
         #[arg(long)]
         latest: bool,
 
-        /// Preferred source language code (e.g. en, ja, id).
-        #[arg(short = 'l', long)]
+        /// Preferred source language code (e.g. en, ja, id)
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
 
-        /// Result page number (1-indexed).
-        #[arg(short = 'p', long, default_value_t = 1)]
+        /// Result page number (1-indexed)
+        #[arg(short = 'p', long, default_value_t = 1, value_name = "N")]
         page: u32,
     },
 
-    /// Search manga using a specific extension (`-e`) or across all installed extensions when omitted.
+    /// Search manga in one extension or across all installed extensions
+    #[command(
+        long_about = "Search manga using a specific extension (-e) or run a global search across all installed extensions when -e is omitted.",
+        after_help = SEARCH_AFTER_HELP
+    )]
     Search {
-        /// Search query string.
+        /// Search query string
+        #[arg(value_name = "QUERY")]
         query: String,
 
-        /// Optional extension name or package ID (omit to search all installed extensions).
-        #[arg(short = 'e', long = "ext")]
+        /// Extension name or package ID (omit to search all installed extensions)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 
-        /// Preferred source language code (e.g. en, ja, id).
-        #[arg(short = 'l', long)]
+        /// Preferred source language code (e.g. en, ja, id)
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
 
-        /// Result page number (1-indexed).
-        #[arg(short = 'p', long, default_value_t = 1)]
+        /// Result page number (1-indexed)
+        #[arg(short = 'p', long, default_value_t = 1, value_name = "N")]
         page: u32,
     },
 
-    /// Display rich manga metadata and chapter preview from a manga URL.
+    /// Display manga metadata and chapter preview from a URL
+    #[command(after_help = INFO_AFTER_HELP)]
     Info {
-        /// Direct manga URL (extension is auto-detected from homeUrl).
+        /// Direct manga URL (extension is auto-detected from homeUrl)
+        #[arg(value_name = "URL")]
         url: String,
 
-        /// Preferred source language code when an extension exposes multiple languages.
-        #[arg(short = 'l', long)]
+        /// Preferred source language code when an extension exposes multiple languages
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
     },
 
-    /// Download chapters from a manga URL with optional range/latest filtering.
+    /// Download chapters from a manga URL
+    #[command(
+        long_about = "Download chapters from a manga URL with optional chapter range or latest-N filtering.",
+        after_help = DOWNLOAD_AFTER_HELP
+    )]
     Download {
-        /// Direct manga URL (extension is auto-detected from homeUrl).
+        /// Direct manga URL (extension is auto-detected from homeUrl)
+        #[arg(value_name = "URL")]
         url: String,
 
-        /// Chapter range expression (e.g. "1-10,14.5,20-25").
-        #[arg(short = 'r', long)]
+        /// Chapter range expression (e.g. "1-10,14.5,20-25")
+        #[arg(short = 'r', long, value_name = "EXPR")]
         range: Option<String>,
 
-        /// Download only the latest N chapters.
-        #[arg(long)]
+        /// Download only the latest N chapters
+        #[arg(long, value_name = "N")]
         latest: Option<usize>,
 
-        /// Number of concurrent image workers (1..=32).
-        #[arg(short = 'c', long, default_value_t = 10)]
+        /// Concurrent image download workers (1..=32)
+        #[arg(short = 'c', long, default_value_t = 10, value_name = "N")]
         concurrency: usize,
 
-        /// Output root directory.
-        #[arg(short = 'o', long, default_value = "downloads")]
+        /// Output root directory
+        #[arg(short = 'o', long, default_value = "downloads", value_name = "DIR")]
         output: PathBuf,
 
-        /// Preferred source language code when an extension exposes multiple languages.
-        #[arg(short = 'l', long)]
+        /// Preferred source language code when an extension exposes multiple languages
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
 
-        /// Re-download existing pages instead of resuming/skipping.
+        /// Re-download existing pages instead of resuming/skipping
         #[arg(long)]
         force: bool,
 
-        /// Force all image requests through the extension provider (needed for descrambling).
+        /// Route all image requests through the extension provider (for descrambled images)
         #[arg(long)]
         via_provider: bool,
     },
 
-    /// Open a manga chapter directly in the built-in standalone reader window.
+    /// Open a manga chapter in the built-in standalone reader
+    #[command(after_help = READ_AFTER_HELP)]
     Read {
-        /// Direct manga URL (extension is auto-detected from homeUrl).
+        /// Direct manga URL (extension is auto-detected from homeUrl)
+        #[arg(value_name = "URL")]
         url: String,
 
-        /// Chapter number to open (defaults to the first/oldest chapter).
-        #[arg(short = 'c', long)]
+        /// Chapter number to open (defaults to the first/oldest chapter)
+        #[arg(short = 'c', long, value_name = "NUM")]
         chapter: Option<f32>,
 
-        /// Preferred source language code when an extension exposes multiple languages.
-        #[arg(short = 'l', long)]
+        /// Preferred source language code when an extension exposes multiple languages
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
 
-        /// Optional local downloads directory to serve already-downloaded chapters from disk.
-        #[arg(short = 'o', long)]
+        /// Local downloads directory to serve already-downloaded chapters from disk
+        #[arg(short = 'o', long, value_name = "DIR")]
         output: Option<PathBuf>,
     },
 
-    /// Open a visible browser window on a URL so the user can complete Cloudflare or site verification.
+    /// Open a browser window for manual Cloudflare or site verification
+    #[command(after_help = AUTH_AFTER_HELP)]
     Auth {
-        /// Target website URL (e.g. https://mkissa.to).
+        /// Target website URL (e.g. https://example.com)
+        #[arg(value_name = "URL")]
         url: String,
     },
 
-    /// Diagnose JRE, JVM sidecar, extension catalog, and data directory health.
+    /// Check for or install the latest Dmanga release
+    #[command(after_help = UPDATE_AFTER_HELP)]
+    Update {
+        /// Check for updates without downloading or installing
+        #[arg(long)]
+        check: bool,
+
+        /// Include pre-release versions (e.g. alpha, beta, rc)
+        #[arg(long)]
+        pre: bool,
+
+        /// Reinstall even if already on the latest version
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Diagnose JRE, JVM sidecar, catalog, browser, and data directory health
     Doctor,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum ExtAction {
-    /// Synchronize the Keiyoushi extension catalog (index.json).
+    /// Synchronize the Keiyoushi extension catalog (index.json)
     Sync,
 
-    /// List available or installed extensions.
+    /// List available or installed extensions
     List {
-        /// Filter by language code (e.g. en, ja, id, all).
-        #[arg(short = 'l', long)]
+        /// Filter by language code (e.g. en, ja, id, all)
+        #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
 
-        /// Filter by case-insensitive substring in name or package ID.
-        #[arg(short = 's', long)]
+        /// Filter by case-insensitive substring in name or package ID
+        #[arg(short = 's', long, value_name = "QUERY")]
         search: Option<String>,
 
-        /// Show only locally installed extensions.
+        /// Show only locally installed extensions
         #[arg(long)]
         installed: bool,
 
-        /// Maximum number of rows to display.
-        #[arg(long, default_value_t = 40)]
+        /// Maximum number of rows to display
+        #[arg(long, default_value_t = 40, value_name = "N")]
         limit: usize,
     },
 
-    /// Download and install an extension JAR by name or package ID.
+    /// Download and install an extension JAR by name or package ID
     Install {
-        /// Extension display name or package ID (e.g. mangadex).
+        /// Extension display name or package ID (e.g. mangadex)
+        #[arg(value_name = "NAME")]
         name: String,
     },
 
-    /// Update one or all installed extensions to the latest catalog version.
+    /// Update one or all installed extensions to the latest catalog version
     Update {
-        /// Optional extension name or package ID; omits to update all installed extensions.
+        /// Extension name or package ID (omit to update all installed extensions)
+        #[arg(value_name = "NAME")]
         name: Option<String>,
     },
 
-    /// Remove an installed extension JAR.
+    /// Remove an installed extension JAR
     Remove {
-        /// Extension display name or package ID.
+        /// Extension display name or package ID
+        #[arg(value_name = "NAME")]
         name: String,
     },
 }
 
+/// Applies plain (non-colored) formatting and omits the `Usage:` header across
+/// the root command and all nested subcommands.
+fn configure_plain_help(cmd: clap::Command) -> clap::Command {
+    let template = if cmd.get_about().is_none_or(|a| a.to_string().is_empty()) {
+        ROOT_HELP_TEMPLATE
+    } else {
+        SUBCOMMAND_HELP_TEMPLATE
+    };
+    cmd.color(ColorChoice::Never)
+        .styles(Styles::plain())
+        .help_template(template)
+        .mut_subcommands(configure_plain_help)
+}
+
+fn parse_cli() -> Cli {
+    let matches = configure_plain_help(Cli::command()).get_matches();
+    match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(err) => err.exit(),
+    }
+}
+
 /// Parses CLI arguments and executes the selected subcommand.
 pub async fn run() -> Result<()> {
-    let cli = Cli::parse();
+    commands::update::cleanup_stale_backup();
+    let cli = parse_cli();
     let paths = AppPaths::resolve()?;
     let store = ExtensionStore::new(paths)?;
 
     match cli.command {
         None => crate::tui::run(store, cli.runner_jar.as_deref(), cli.output).await,
-        Some(Command::Ext { action }) => ext::handle(&store, action).await,
+        Some(Command::Ext { action }) => commands::ext::handle(&store, action).await,
         Some(Command::Browse {
             extension,
             latest,
             lang,
             page,
         }) => {
-            manga::handle_browse(
+            commands::manga::browse::handle_browse(
                 &store,
                 cli.runner_jar.as_deref(),
                 &extension,
@@ -221,7 +350,7 @@ pub async fn run() -> Result<()> {
             lang,
             page,
         }) => {
-            manga::handle_search(
+            commands::manga::browse::handle_search(
                 &store,
                 cli.runner_jar.as_deref(),
                 extension.as_deref(),
@@ -232,7 +361,13 @@ pub async fn run() -> Result<()> {
             .await
         }
         Some(Command::Info { url, lang }) => {
-            manga::handle_info(&store, cli.runner_jar.as_deref(), &url, lang.as_deref()).await
+            commands::manga::info::handle_info(
+                &store,
+                cli.runner_jar.as_deref(),
+                &url,
+                lang.as_deref(),
+            )
+            .await
         }
         Some(Command::Download {
             url,
@@ -244,7 +379,7 @@ pub async fn run() -> Result<()> {
             force,
             via_provider,
         }) => {
-            manga::handle_download(
+            commands::manga::download::handle_download(
                 &store,
                 cli.runner_jar.as_deref(),
                 &url,
@@ -264,7 +399,7 @@ pub async fn run() -> Result<()> {
             lang,
             output,
         }) => {
-            manga::handle_read(
+            commands::manga::read::handle_read(
                 &store,
                 cli.runner_jar.as_deref(),
                 &url,
@@ -274,7 +409,10 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Some(Command::Auth { url }) => manga::handle_auth(&store, &url).await,
-        Some(Command::Doctor) => doctor::handle(&store, cli.runner_jar.as_deref()).await,
+        Some(Command::Auth { url }) => commands::auth::handle(&store, &url).await,
+        Some(Command::Update { check, pre, force }) => {
+            commands::update::handle(check, pre, force).await
+        }
+        Some(Command::Doctor) => commands::doctor::handle(&store, cli.runner_jar.as_deref()).await,
     }
 }

@@ -1,0 +1,148 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::cdp::cookies::CookieStore;
+use crate::cli::commands::manga::{pick_source, resolve_manga_details, spawn_sidecar};
+use crate::cli::ui::spinner::{InlineProgress, Spinner};
+use crate::downloader::{DownloadConfig, Downloader};
+use crate::model::{Chapter, Manga, SourceInfo};
+use crate::provider::ExtensionProvider;
+use crate::repo::ExtensionStore;
+use crate::repo::config::AppConfig;
+use crate::utils::filter::select_chapters;
+use crate::utils::naming::{format_chapter_folder, sanitize_path_component};
+
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_download(
+    store: &ExtensionStore,
+    runner_override: Option<&Path>,
+    raw_url: &str,
+    range: Option<&str>,
+    latest: Option<usize>,
+    concurrency: usize,
+    output_root: &Path,
+    preferred_lang: Option<&str>,
+    force: bool,
+    via_provider: bool,
+) -> Result<()> {
+    let spinner = Spinner::start("Resolving extension for URL...");
+    let installed = store.ensure_installed_for_url(raw_url).await?;
+    spinner.set_message("Starting JVM sidecar...");
+    let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
+    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+
+    spinner.set_message(format!("Loading {}...", installed.name));
+    let sources = provider
+        .load_extension(&installed.package_name, &installed.jar_path)
+        .await?;
+    let source = pick_source(&sources, preferred_lang)?;
+
+    spinner.set_message("Fetching manga details...");
+    let (manga_url, details) =
+        resolve_manga_details(provider.as_ref(), &source.id, raw_url).await?;
+    spinner.set_message("Fetching chapter list...");
+    let all_chapters = provider.chapters(&source.id, &manga_url).await?;
+    spinner.finish();
+    let selected = select_chapters(&all_chapters, range, latest)?;
+
+    if selected.is_empty() {
+        println!("No chapters matched the selected filter.");
+        sidecar.shutdown().await;
+        return Ok(());
+    }
+
+    let saved_cfg = AppConfig::load(&store.paths().config_json()).await;
+    let config = DownloadConfig {
+        concurrency,
+        force,
+        via_provider,
+        page_prefix: saved_cfg.page_prefix,
+        page_padding: saved_cfg.page_padding,
+        image_format: saved_cfg.image_format,
+        output_format: saved_cfg.output_format,
+    };
+
+    download_selected_chapters(
+        provider,
+        cookies,
+        source,
+        &details,
+        &selected,
+        output_root,
+        &config,
+    )
+    .await?;
+
+    sidecar.shutdown().await;
+    Ok(())
+}
+
+pub async fn download_selected_chapters(
+    provider: Arc<KeiyoushiJvmProvider>,
+    cookies: Arc<CookieStore>,
+    source: &SourceInfo,
+    details: &Manga,
+    selected: &[Chapter],
+    output_root: &Path,
+    config: &DownloadConfig,
+) -> Result<()> {
+    let manga_folder = sanitize_path_component(&details.title);
+    let manga_dir = output_root.join(&manga_folder);
+    println!(
+        "Downloading '{}' ({} chapter(s)) -> {}",
+        details.title,
+        selected.len(),
+        manga_dir.display()
+    );
+
+    let downloader = Downloader::new(cookies)?;
+    for (idx, ch) in selected.iter().enumerate() {
+        let ch_folder = format_chapter_folder(ch);
+        let ch_dir = manga_dir.join(&ch_folder);
+        println!("[{}/{}] {}", idx + 1, selected.len(), ch.name);
+
+        let page_spinner = Spinner::start(format!("Fetching page list for '{}'...", ch.name));
+        let pages = provider.pages(&source.id, ch).await?;
+        page_spinner.finish();
+
+        let progress = Arc::new(std::sync::Mutex::new(InlineProgress::new()));
+        let progress_cb = Arc::clone(&progress);
+        let stats = downloader
+            .download_chapter(
+                Arc::clone(&provider),
+                &source.id,
+                &pages,
+                &ch_dir,
+                config,
+                move |done, total, status| {
+                    if let Ok(mut bar) = progress_cb.lock() {
+                        bar.update(done, total, status);
+                    }
+                    if status.starts_with("failed") {
+                        if let Ok(mut bar) = progress_cb.lock() {
+                            bar.clear();
+                        }
+                        println!("    [{done}/{total}] {status}");
+                    }
+                },
+            )
+            .await?;
+        if let Ok(mut bar) = progress.lock() {
+            bar.clear();
+        }
+
+        println!(
+            "    Done: {} downloaded, {} skipped, {} failed ({} total) -> {}",
+            stats.downloaded,
+            stats.skipped,
+            stats.failed,
+            stats.total,
+            ch_dir.display()
+        );
+    }
+
+    Ok(())
+}

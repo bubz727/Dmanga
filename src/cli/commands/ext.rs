@@ -1,12 +1,16 @@
 use anyhow::Result;
 
 use crate::cli::ExtAction;
+use crate::cli::ui::spinner::Spinner;
+use crate::cli::ui::table::print_table;
 use crate::repo::ExtensionStore;
 
 pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
     match action {
         ExtAction::Sync => {
+            let spinner = Spinner::start("Syncing Keiyoushi extension catalog...");
             let report = store.sync().await?;
+            spinner.finish();
             let status = if report.updated {
                 "updated"
             } else {
@@ -31,21 +35,27 @@ pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
                     println!("No extensions installed yet. Run 'dmanga ext install <name>'.");
                     return Ok(());
                 }
-                println!("{:<24} {:<10} {:<6} PACKAGE", "NAME", "VERSION", "LIB");
-                for ext in reg.extensions.values().take(limit) {
-                    println!(
-                        "{:<24} {:<10} {:<6} {}",
-                        truncate(&ext.name, 23),
-                        ext.version_name,
-                        ext.extension_lib,
-                        ext.package_name
-                    );
-                }
+                let rows: Vec<Vec<String>> = reg
+                    .extensions
+                    .values()
+                    .take(limit)
+                    .map(|ext| {
+                        vec![
+                            truncate(&ext.name, 28),
+                            ext.version_name.clone(),
+                            ext.extension_lib.clone(),
+                            ext.package_name.clone(),
+                        ]
+                    })
+                    .collect();
+                print_table(&["Name", "Version", "Lib", "Package"], &rows);
                 println!("\nTotal installed: {}", reg.extensions.len());
                 return Ok(());
             }
 
+            let spinner = Spinner::start("Loading extension catalog...");
             let catalog = store.load_or_sync_catalog().await?;
+            spinner.finish();
             let search_lower = search.as_deref().map(str::to_ascii_lowercase);
             let lang_lower = lang.as_deref().map(str::to_ascii_lowercase);
 
@@ -74,26 +84,26 @@ pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
                 })
                 .collect();
 
-            println!(
-                "{:<24} {:<10} {:<10} {:<10} PACKAGE",
-                "NAME", "VERSION", "LANGS", "STATUS"
-            );
-            for ext in filtered.iter().take(limit) {
-                let status = match reg.extensions.get(&ext.package_name) {
-                    Some(inst) if ext.version_code_num() > inst.version_code => "update",
-                    Some(_) => "installed",
-                    None => "available",
-                };
-                let langs = ext.languages().join(",");
-                println!(
-                    "{:<24} {:<10} {:<10} {:<10} {}",
-                    truncate(&ext.name, 23),
-                    ext.version_name,
-                    truncate(&langs, 9),
-                    status,
-                    ext.package_name
-                );
-            }
+            let rows: Vec<Vec<String>> = filtered
+                .iter()
+                .take(limit)
+                .map(|ext| {
+                    let status = match reg.extensions.get(&ext.package_name) {
+                        Some(inst) if ext.version_code_num() > inst.version_code => "update",
+                        Some(_) => "installed",
+                        None => "available",
+                    };
+                    let langs = ext.languages().join(",");
+                    vec![
+                        truncate(&ext.name, 28),
+                        ext.version_name.clone(),
+                        truncate(&langs, 12),
+                        status.to_string(),
+                        ext.package_name.clone(),
+                    ]
+                })
+                .collect();
+            print_table(&["Name", "Version", "Langs", "Status", "Package"], &rows);
             println!(
                 "\nShowing {} of {} matching extensions.",
                 filtered.len().min(limit),
@@ -103,7 +113,9 @@ pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
         }
 
         ExtAction::Install { name } => {
+            let spinner = Spinner::start_bar(format!("Installing extension '{name}'..."));
             let ext = store.install(&name).await?;
+            spinner.finish();
             println!(
                 "Installed {} v{} ({}) -> {}",
                 ext.name,
@@ -115,7 +127,13 @@ pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
         }
 
         ExtAction::Update { name } => {
+            let msg = match name.as_deref() {
+                Some(target) => format!("Updating extension '{target}'..."),
+                None => "Updating installed extensions...".to_string(),
+            };
+            let spinner = Spinner::start_bar(msg);
             let report = store.update(name.as_deref()).await?;
+            spinner.finish();
             for ext in &report.updated {
                 println!(
                     "Updated {} -> v{} ({})",

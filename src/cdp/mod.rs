@@ -2,7 +2,7 @@ pub mod browser;
 pub mod cookies;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -152,6 +152,11 @@ impl CdpController {
         session.send_cdp("Page.enable", json!({})).await?;
         session.send_cdp("Network.enable", json!({})).await?;
         session.send_cdp("Runtime.enable", json!({})).await?;
+
+        // Restore persisted cookies (e.g. from `dmanga auth`) into this isolated browser session.
+        if let Some(saved) = self.cookie_store.get_session(&host).await {
+            session.inject_cookies(url, &saved.cookies).await;
+        }
 
         if !headers.is_empty() {
             let _ = session
@@ -368,6 +373,7 @@ impl CdpController {
 
 struct CdpBrowserSession {
     child: Child,
+    session_dir: PathBuf,
     ws: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
@@ -378,21 +384,25 @@ struct CdpBrowserSession {
 }
 
 impl CdpBrowserSession {
-    async fn launch(profile_dir: &PathBuf, headless: bool) -> Result<Self> {
+    async fn launch(profile_dir: &Path, headless: bool) -> Result<Self> {
         let browser = discover_chromium_browser().ok_or_else(|| DmangaError::Rpc {
             code: -32011,
             kind: "NO_BROWSER".to_string(),
             message: "no Chromium-based browser (Brave, Chrome, Edge) found for CDP".to_string(),
         })?;
 
-        tokio::fs::create_dir_all(profile_dir).await?;
         let port = pick_free_local_port().await?;
+        // Use a per-session user-data-dir so lingering SingletonLock files after Ctrl+C never block launch.
+        let session_dir = profile_dir.join(format!("session-{}-{port}", std::process::id()));
+        tokio::fs::create_dir_all(&session_dir).await?;
 
         let mut cmd = Command::new(browser);
         cmd.arg(format!("--remote-debugging-port={port}"))
-            .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
+            .arg(format!("--user-data-dir={}", session_dir.to_string_lossy()))
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
+            .arg("--disable-extensions")
+            .arg("--disable-background-networking")
             .arg("--disable-blink-features=AutomationControlled")
             .arg("about:blank")
             .stdin(Stdio::null())
@@ -408,12 +418,14 @@ impl CdpBrowserSession {
             Ok(url) => url,
             Err(e) => {
                 let _ = child.kill().await;
+                let _ = tokio::fs::remove_dir_all(&session_dir).await;
                 return Err(e);
             }
         };
 
         let (ws, _) = connect_async(&ws_url).await.map_err(|e| {
             let _ = child.start_kill();
+            let _ = std::fs::remove_dir_all(&session_dir);
             DmangaError::Rpc {
                 code: -32012,
                 kind: "CDP_CONNECT_ERROR".to_string(),
@@ -423,12 +435,32 @@ impl CdpBrowserSession {
 
         Ok(Self {
             child,
+            session_dir,
             ws,
             next_id: 1,
             observed_urls: Vec::new(),
             js_calls: Vec::new(),
             pending_html_override: None,
         })
+    }
+
+    async fn inject_cookies(&mut self, url: &str, cookies: &[CookieRecord]) {
+        for c in cookies {
+            let _ = self
+                .send_cdp(
+                    "Network.setCookie",
+                    json!({
+                        "url": url,
+                        "name": c.name,
+                        "value": c.value,
+                        "domain": c.domain,
+                        "path": c.path,
+                        "httpOnly": c.http_only,
+                        "secure": c.secure,
+                    }),
+                )
+                .await;
+        }
     }
 
     fn set_pending_html_override(&mut self, url: String, html: String) {
@@ -608,12 +640,14 @@ impl CdpBrowserSession {
     async fn close(mut self) {
         let _ = self.ws.close(None).await;
         let _ = self.child.kill().await;
+        let _ = tokio::fs::remove_dir_all(&self.session_dir).await;
     }
 }
 
 impl Drop for CdpBrowserSession {
     fn drop(&mut self) {
         let _ = self.child.start_kill();
+        let _ = std::fs::remove_dir_all(&self.session_dir);
     }
 }
 
@@ -628,7 +662,7 @@ async fn wait_for_page_ws_url(port: u16) -> Result<String> {
         .build()?;
     let endpoint = format!("http://127.0.0.1:{port}/json/list");
 
-    for _ in 0..30 {
+    for _ in 0..60 {
         if let Ok(resp) = client.get(&endpoint).send().await
             && let Ok(targets) = resp.json::<Vec<Value>>().await
             && let Some(ws) = targets.iter().find_map(|t| {
@@ -646,7 +680,7 @@ async fn wait_for_page_ws_url(port: u16) -> Result<String> {
 
     Err(DmangaError::IpcTimeout {
         method: "cdp.launch".to_string(),
-        timeout_secs: 8,
+        timeout_secs: 15,
     })
 }
 

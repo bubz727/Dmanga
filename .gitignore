@@ -1,38 +1,16 @@
-# Binaries & Executables
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-Dmanga.exe
+# Rust build artifacts
+/target/
 
-# Downloaded Manga Images & Archives
-*.jpg
-*.jpeg
-*.png
-*.webp
-*.gif
-*.cbz
-*.zip
+# Kotlin / Gradle runner artifacts
+/runner/.gradle/
+/runner/build/
 
-# IDE & OS Files
-.vscode/
-.idea/
-Thumbs.db
-[Dd]esktop.ini
+# Local agent instructions and PRD planning docs
+AGENTS.md
+/prd/
+
+# Local runtime data & temporary files
+*.part
+*.tmp
 .DS_Store
-
-# Session & Cookie caches
-.cf_cookies.json
-.dmanga_cookies.json
-
-
-# Temporary transfer files
-transfer-kt/
-*.kt
-
-# Personal Todo & Notes
-todo.txt
-TODO.txt
-research
-plan.md
+Thumbs.db

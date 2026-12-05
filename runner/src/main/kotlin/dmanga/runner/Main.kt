@@ -1,0 +1,85 @@
+package dmanga.runner
+
+import android.app.Application
+import dmanga.runner.loader.ExtensionManager
+import dmanga.runner.rpc.Dispatcher
+import dmanga.runner.rpc.RpcError
+import dmanga.runner.rpc.RpcErrorData
+import dmanga.runner.rpc.RpcRequest
+import dmanga.runner.rpc.RpcResponse
+import eu.kanade.tachiyomi.network.NetworkHelper
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.addSingleton
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.PrintWriter
+import java.nio.charset.StandardCharsets
+
+/**
+ * Entry point for the Dmanga Kotlin/JVM extension sidecar.
+ *
+ * Protocol invariant:
+ * - `System.out` is exclusively reserved for NDJSON JSON-RPC 2.0 responses.
+ * - Any extension code accidentally calling `println()` is redirected to `System.err`
+ *   by capturing the original `System.out` stream for RPC output before redirecting `System.out`.
+ */
+fun main() {
+    val rpcOut = PrintWriter(System.out, false, StandardCharsets.UTF_8)
+    // Redirect System.out to System.err so third-party libraries or extensions cannot corrupt NDJSON frames.
+    System.setOut(System.err)
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = true
+    }
+
+    bootstrapInjekt(json)
+
+    val extensions = ExtensionManager()
+    val dispatcher = Dispatcher(extensions, json)
+    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+
+    try {
+        runBlocking {
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isBlank()) continue
+
+                val response = try {
+                    val request = json.decodeFromString<RpcRequest>(line)
+                    dispatcher.handle(request)
+                } catch (t: Throwable) {
+                    RpcResponse(
+                        id = null,
+                        error = RpcError(
+                            code = -32700,
+                            message = "Failed to parse JSON-RPC request: ${t.message}",
+                            data = RpcErrorData(kind = "PARSE_ERROR", exception = t::class.java.name),
+                        ),
+                    )
+                }
+
+                rpcOut.println(json.encodeToString(response))
+                rpcOut.flush()
+
+                if (dispatcher.shutdownRequested) {
+                    break
+                }
+            }
+        }
+    } finally {
+        extensions.close()
+    }
+}
+
+private fun bootstrapInjekt(json: Json) {
+    val app = Application()
+    val network = NetworkHelper(app)
+    Injekt.addSingleton(app)
+    Injekt.addSingleton(network)
+    Injekt.addSingleton(json)
+}

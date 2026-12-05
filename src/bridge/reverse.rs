@@ -10,6 +10,7 @@ use crate::error::{DmangaError, Result};
 /// to the Rust [CdpController].
 pub(crate) async fn dispatch_reverse_rpc(
     cdp: Option<&Arc<CdpController>>,
+    quiet_stderr: bool,
     id: Value,
     method: &str,
     params: &Value,
@@ -32,7 +33,9 @@ pub(crate) async fn dispatch_reverse_rpc(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let ua = params.get("userAgent").and_then(Value::as_str);
-            eprintln!("[cdp] Solving Cloudflare challenge for {url}...");
+            if !quiet_stderr {
+                eprintln!("[cdp] Solving Cloudflare challenge for {url}...");
+            }
             match cdp.solve_cloudflare(url, ua).await {
                 Ok(sol) => serde_json::to_value(sol).map_err(DmangaError::from),
                 Err(e) => Err(e),

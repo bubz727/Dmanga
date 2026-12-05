@@ -280,6 +280,7 @@ impl JvmSidecar {
                 let host_params = raw_val.get("params").cloned().unwrap_or_else(|| json!({}));
                 let reply = reverse::dispatch_reverse_rpc(
                     self.cdp.as_ref(),
+                    self.quiet_stderr,
                     host_id,
                     host_method,
                     &host_params,

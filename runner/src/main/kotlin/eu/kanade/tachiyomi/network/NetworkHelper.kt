@@ -96,12 +96,19 @@ class MemoryCookieJar : CookieJar {
 
 /**
  * Detects Cloudflare HTTP 403/503 challenges and delegates solving to the Rust CDP controller
- * via reverse-RPC (`host.solveCloudflare`), then replays the request with fresh clearance cookies.
+ * via reverse-RPC (`host.solveCloudflare`), then replays the request with fresh clearance cookies
+ * and persists the solved User-Agent per domain so subsequent requests match `cf_clearance`.
  */
 class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Interceptor {
+    private val solvedUserAgents = ConcurrentHashMap<String, String>()
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        val response = chain.proceed(originalRequest)
+        val initialRequest = findSolvedUserAgent(originalRequest.url.host)?.let { ua ->
+            originalRequest.newBuilder().header("User-Agent", ua).build()
+        } ?: originalRequest
+
+        val response = chain.proceed(initialRequest)
 
         if (!isCloudflareChallenge(response)) {
             return response
@@ -112,8 +119,8 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
         }
 
         response.close()
-        val url = originalRequest.url
-        val ua = originalRequest.header("User-Agent") ?: ""
+        val url = initialRequest.url
+        val ua = initialRequest.header("User-Agent") ?: ""
         val solved = HostBridge.callHost(
             "host.solveCloudflare",
             JsonObject(
@@ -142,12 +149,29 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
         }.orEmpty()
 
         cookieJar.putRawCookies(url, parsedCookies)
+        if (solvedUa.isNotBlank()) {
+            solvedUserAgents[url.host.lowercase()] = solvedUa
+            for (cookie in parsedCookies) {
+                solvedUserAgents[cookie.domain.lowercase()] = solvedUa
+            }
+        }
 
-        val retryBuilder = originalRequest.newBuilder()
+        val retryBuilder = initialRequest.newBuilder()
         if (solvedUa.isNotBlank()) {
             retryBuilder.header("User-Agent", solvedUa)
         }
         return chain.proceed(retryBuilder.build())
+    }
+
+    private fun findSolvedUserAgent(host: String): String? {
+        val lower = host.lowercase()
+        solvedUserAgents[lower]?.let { return it }
+        for ((domain, ua) in solvedUserAgents) {
+            if (lower.endsWith(".$domain")) {
+                return ua
+            }
+        }
+        return null
     }
 
     private fun isCloudflareChallenge(response: Response): Boolean {

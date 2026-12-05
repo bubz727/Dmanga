@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 use tokio::process::Command;
 
-use crate::bridge::{JvmSidecar, discover_runner_jar};
+use crate::bridge::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
 use crate::repo::ExtensionStore;
 
@@ -19,14 +19,25 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
     }
 
     // 2. Java JRE check
-    match Command::new("java").arg("-version").output().await {
+    let java_bin = discover_java_binary();
+    match Command::new(&java_bin).arg("-version").output().await {
         Ok(out) if out.status.success() => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let first_line = stderr.lines().next().unwrap_or("java detected").trim();
-            println!("[OK]   Java runtime   : {first_line}");
+            println!(
+                "[OK]   Java runtime   : {first_line} ({})",
+                java_bin.display()
+            );
         }
-        Ok(out) => println!("[FAIL] Java runtime   : exited with {}", out.status),
-        Err(e) => println!("[FAIL] Java runtime   : not found ({e})"),
+        Ok(out) => println!(
+            "[FAIL] Java runtime   : {} exited with {}",
+            java_bin.display(),
+            out.status
+        ),
+        Err(e) => println!(
+            "[FAIL] Java runtime   : {} not found ({e})",
+            java_bin.display()
+        ),
     }
 
     // 3. Runner JAR & Sidecar ping check

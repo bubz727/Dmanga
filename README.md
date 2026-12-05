@@ -23,15 +23,45 @@ Interactive TUI and CLI manga hub and downloader written in **Rust**, executing 
 
 ---
 
-## Requirements
+## Installation (Prebuilt Bundle with Mini-JRE)
 
-- **Rust** (edition 2024 / Cargo)
-- **Java 17+** (`java` on `PATH` or `JAVA_HOME`)
-- **Chromium-based browser** (Brave, Chrome, or Edge; optional override via `DMANGA_BROWSER_PATH`) for Cloudflare/WebView/QuickJS-backed sources
+Release bundles include `dmanga`, `dmanga-runner.jar`, and a minimal `jlink` JRE — no system Java installation required.
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/bubz727/Dmanga/main/install.ps1 | iex
+```
+
+### Linux / macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bubz727/Dmanga/main/install.sh | bash
+```
 
 ---
 
-## Quick Start
+## Building from Source
+
+### Requirements
+
+- **Rust** (edition 2024 / Cargo)
+- **Java 17+** (`java` & `jlink` on `PATH` or `JAVA_HOME`)
+- **Chromium-based browser** (Brave, Chrome, or Edge; optional override via `DMANGA_BROWSER_PATH`) for Cloudflare/WebView/QuickJS-backed sources and the standalone `--app` Chapter Reader
+
+### Build a Self-Contained Release Bundle
+
+```powershell
+# Windows (produces dist/dmanga-windows-<arch>.zip + SHA256SUMS.txt)
+.\scripts\build-release.ps1
+```
+
+```bash
+# Linux / macOS (produces dist/dmanga-<os>-<arch>.tar.gz + SHA256SUMS.txt)
+./scripts/build-release.sh
+```
+
+### Quick Start (Dev Mode)
 
 ### 1. Build the Kotlin/JVM Sidecar Runner
 

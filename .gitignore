@@ -1,5 +1,6 @@
 # Rust build artifacts
 /target/
+/dist/
 
 # Kotlin / Gradle runner artifacts
 /runner/.gradle/

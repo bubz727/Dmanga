@@ -1,104 +1,119 @@
 #!/usr/bin/env bash
-# Dmanga Linux Installer Script
+# Dmanga Linux / macOS Installer Script
 # Usage: curl -fsSL https://raw.githubusercontent.com/bubz727/Dmanga/main/install.sh | bash
 
-set -e
+set -euo pipefail
 
-echo "=== Dmanga Installer (Linux) ==="
+echo "=== Dmanga Installer (Linux / macOS) ==="
 
-# 1. Architecture Detection
-ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64|amd64)
-    TARGET_ARCH="amd64"
-    ;;
-  aarch64|arm64)
-    TARGET_ARCH="arm64"
-    ;;
+# 1. OS & Architecture Detection
+OS_RAW="$(uname -s)"
+case "$OS_RAW" in
+  Linux*)  TARGET_OS="linux" ;;
+  Darwin*) TARGET_OS="macos" ;;
   *)
-    echo "Error: Unsupported architecture $ARCH"
+    echo "Error: Unsupported OS $OS_RAW" >&2
     exit 1
     ;;
 esac
 
-BINARY_NAME="Dmanga_linux_${TARGET_ARCH}"
-echo "[*] Detected architecture: ${TARGET_ARCH} (${BINARY_NAME})"
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+  x86_64|amd64)  TARGET_ARCH="x86_64" ;;
+  aarch64|arm64) TARGET_ARCH="arm64" ;;
+  *)
+    echo "Error: Unsupported architecture $ARCH_RAW" >&2
+    exit 1
+    ;;
+esac
+
+BUNDLE_NAME="dmanga-${TARGET_OS}-${TARGET_ARCH}"
+ASSET_NAME="${BUNDLE_NAME}.tar.gz"
+echo "[*] Detected platform: ${TARGET_OS}/${TARGET_ARCH} (${ASSET_NAME})"
 
 # 2. Fetch Latest Release Info
 API_URL="https://api.github.com/repos/bubz727/Dmanga/releases/latest"
 echo "[*] Fetching latest release information..."
-RELEASE_JSON=$(curl -fsSL -H "User-Agent: Dmanga-Installer" "$API_URL" || true)
+RELEASE_JSON="$(curl -fsSL -H "User-Agent: Dmanga-Installer" "$API_URL" || true)"
 
 if [ -z "$RELEASE_JSON" ]; then
-  echo "Error: Failed to fetch latest release from GitHub."
+  echo "Error: Failed to fetch latest release from GitHub." >&2
   exit 1
 fi
 
-TAG=$(echo "$RELEASE_JSON" | grep -m 1 '"tag_name":' | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')
-echo "[+] Latest version: $TAG"
+TAG="$(echo "$RELEASE_JSON" | grep -m 1 '"tag_name":' | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')"
+echo "[+] Latest version: ${TAG}"
 
-DOWNLOAD_URL=$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*${BINARY_NAME}\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')
-CHECKSUM_URL=$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*SHA256SUMS\.txt\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')
+DOWNLOAD_URL="$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*${ASSET_NAME}\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')"
+CHECKSUM_URL="$(echo "$RELEASE_JSON" | grep -E "browser_download_url.*SHA256SUMS\.txt\"" | head -n 1 | sed -E 's/.*"browser_download_url":\s*"([^"]+)".*/\1/')"
 
 if [ -z "$DOWNLOAD_URL" ]; then
-  echo "Error: Asset '$BINARY_NAME' not found in release $TAG."
+  echo "Error: Release bundle '${ASSET_NAME}' not found in release ${TAG}." >&2
   exit 1
 fi
 
-# 3. Installation Directory
+# 3. Installation Directories (install bundle in lib/dmanga and symlink into bin/dmanga)
 if [ "$(id -u)" -eq 0 ]; then
-  INSTALL_DIR="/usr/local/bin"
+  BIN_DIR="/usr/local/bin"
+  LIB_DIR="/usr/local/lib/dmanga"
 else
-  INSTALL_DIR="${HOME}/.local/bin"
+  BIN_DIR="${HOME}/.local/bin"
+  LIB_DIR="${HOME}/.local/lib/dmanga"
 fi
 
-mkdir -p "$INSTALL_DIR"
-DEST_PATH="${INSTALL_DIR}/Dmanga"
-TEMP_PATH="${INSTALL_DIR}/Dmanga.tmp"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+ARCHIVE_PATH="${TMP_DIR}/${ASSET_NAME}"
 
-# 4. Download Binary
-echo "[*] Downloading ${BINARY_NAME}..."
-curl -fsSL -o "$TEMP_PATH" "$DOWNLOAD_URL"
+# 4. Download Bundle
+echo "[*] Downloading ${ASSET_NAME}..."
+curl -fsSL -o "$ARCHIVE_PATH" "$DOWNLOAD_URL"
 
-# 5. Checksum Verification
+# 5. SHA-256 Checksum Verification
 if [ -n "$CHECKSUM_URL" ]; then
-  echo "[*] Verifying SHA256 checksum..."
-  CHECKSUMS=$(curl -fsSL "$CHECKSUM_URL" || true)
-  EXPECTED_HASH=$(echo "$CHECKSUMS" | grep "${BINARY_NAME}" | awk '{print $1}')
+  echo "[*] Verifying SHA-256 checksum..."
+  CHECKSUMS="$(curl -fsSL "$CHECKSUM_URL" || true)"
+  EXPECTED_HASH="$(echo "$CHECKSUMS" | grep "${ASSET_NAME}" | awk '{print $1}' | head -n 1)"
   if [ -n "$EXPECTED_HASH" ]; then
-    ACTUAL_HASH=$(sha256sum "$TEMP_PATH" | awk '{print $1}')
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL_HASH="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+    else
+      ACTUAL_HASH="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
+    fi
     if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
-      rm -f "$TEMP_PATH"
-      echo "Error: Checksum mismatch! Expected $EXPECTED_HASH, got $ACTUAL_HASH"
+      echo "Error: Checksum mismatch! Expected ${EXPECTED_HASH}, got ${ACTUAL_HASH}" >&2
       exit 1
     fi
     echo "[OK] Checksum verified successfully."
   fi
 fi
 
-# 6. Install Binary
-chmod +x "$TEMP_PATH"
-mv -f "$TEMP_PATH" "$DEST_PATH"
+# 6. Extract Bundle & Symlink Executable
+echo "[*] Installing bundle to ${LIB_DIR}..."
+tar -xzf "$ARCHIVE_PATH" -C "$TMP_DIR"
+rm -rf "$LIB_DIR"
+mkdir -p "$LIB_DIR" "$BIN_DIR"
 
-# 7. Check PATH
+if [ -d "${TMP_DIR}/${BUNDLE_NAME}" ]; then
+  cp -R "${TMP_DIR}/${BUNDLE_NAME}/." "$LIB_DIR/"
+else
+  cp -R "${TMP_DIR}/." "$LIB_DIR/"
+fi
+
+chmod +x "${LIB_DIR}/dmanga"
+ln -sf "${LIB_DIR}/dmanga" "${BIN_DIR}/dmanga"
+
+# 7. PATH Check
 case ":$PATH:" in
-  *":$INSTALL_DIR:"*) ;;
+  *":$BIN_DIR:"*) ;;
   *)
-    echo "[!] Notice: '$INSTALL_DIR' is not in your current PATH."
-    SHELL_PROFILE=""
-    if [ -n "$BASH_VERSION" ]; then
-      SHELL_PROFILE="${HOME}/.bashrc"
-    elif [ -n "$ZSH_VERSION" ]; then
-      SHELL_PROFILE="${HOME}/.zshrc"
-    fi
-    if [ -n "$SHELL_PROFILE" ] && [ -f "$SHELL_PROFILE" ]; then
-      echo "    Adding '$INSTALL_DIR' to $SHELL_PROFILE"
-      echo "export PATH=\"\$PATH:$INSTALL_DIR\"" >> "$SHELL_PROFILE"
-      echo "    Run: source $SHELL_PROFILE"
-    fi
+    echo "[!] Notice: '${BIN_DIR}' is not in your current PATH."
+    echo "    Add the following line to your shell profile (~/.bashrc or ~/.zshrc):"
+    echo "      export PATH=\"\$PATH:${BIN_DIR}\""
     ;;
 esac
 
 echo ""
-echo "[OK] Dmanga $TAG was successfully installed to: $DEST_PATH"
-echo "You can now run 'Dmanga' in your terminal!"
+echo "[OK] Dmanga ${TAG} was successfully installed to: ${LIB_DIR}"
+echo "     Symlink: ${BIN_DIR}/dmanga"
+echo "Run 'dmanga' to launch the TUI, or 'dmanga doctor' to verify your setup."

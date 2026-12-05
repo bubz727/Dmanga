@@ -24,7 +24,8 @@ const REVERSE_RPC_TIMEOUT_SECS: u64 = 120;
 const MAX_RESTARTS_IN_WINDOW: usize = 3;
 const RESTART_WINDOW_SECS: u64 = 60;
 
-/// Discovers `dmanga-runner.jar` from env override, executable directory, or dev build output.
+/// Discovers `dmanga-runner.jar` from env override, executable directory (following symlinks),
+/// or dev build output.
 pub fn discover_runner_jar() -> Option<PathBuf> {
     if let Ok(env_path) = std::env::var("DMANGA_RUNNER_JAR") {
         let p = PathBuf::from(env_path);
@@ -33,9 +34,7 @@ pub fn discover_runner_jar() -> Option<PathBuf> {
         }
     }
 
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    for dir in executable_dirs() {
         let sibling = dir.join("dmanga-runner.jar");
         if sibling.is_file() {
             return Some(sibling);
@@ -48,6 +47,71 @@ pub fn discover_runner_jar() -> Option<PathBuf> {
     }
 
     None
+}
+
+/// Discovers the Java executable to launch the JVM sidecar.
+///
+/// Priority:
+/// 1. `DMANGA_JAVA_BIN` environment override
+/// 2. Bundled mini-JRE sibling `<exe_dir>/jre/bin/java(.exe)` (following symlinks)
+/// 3. `JAVA_HOME/bin/java(.exe)`
+/// 4. `"java"` on `PATH`
+pub fn discover_java_binary() -> PathBuf {
+    if let Ok(env_path) = std::env::var("DMANGA_JAVA_BIN") {
+        let p = PathBuf::from(env_path.trim());
+        if p.is_file() {
+            return p;
+        }
+    }
+
+    let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+
+    for dir in executable_dirs() {
+        let bundled = dir.join("jre").join("bin").join(java_exe);
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+
+    if let Ok(java_home) = std::env::var("JAVA_HOME") {
+        let candidate = PathBuf::from(java_home.trim()).join("bin").join(java_exe);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    PathBuf::from("java")
+}
+
+fn executable_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            dirs.push(strip_verbatim_prefix(dir));
+        }
+        if let Ok(canonical) = std::fs::canonicalize(&exe)
+            && let Some(dir) = canonical.parent()
+        {
+            let clean = strip_verbatim_prefix(dir);
+            if !dirs.iter().any(|d| d == &clean) {
+                dirs.push(clean);
+            }
+        }
+    }
+    dirs
+}
+
+/// Strips Windows extended-length verbatim prefixes (`\\?\`) produced by `fs::canonicalize`
+/// because `java -jar` rejects verbatim paths on Windows.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
 }
 
 struct SidecarTransport {
@@ -327,7 +391,8 @@ fn spawn_transport(
     prefs_dir: Option<&Path>,
     quiet_stderr: bool,
 ) -> Result<SidecarTransport> {
-    let mut cmd = Command::new("java");
+    let java_bin = discover_java_binary();
+    let mut cmd = Command::new(&java_bin);
     cmd.arg("-Xms64m").arg("-Xmx512m").arg("-XX:+UseG1GC");
     if let Some(dir) = prefs_dir {
         cmd.arg(format!("-Ddmanga.prefs.dir={}", dir.to_string_lossy()));

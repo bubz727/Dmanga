@@ -397,6 +397,13 @@ fn spawn_transport(
     cmd.arg("-Xms64m").arg("-Xmx512m").arg("-XX:+UseG1GC");
     if let Some(dir) = prefs_dir {
         cmd.arg(format!("-Ddmanga.prefs.dir={}", dir.to_string_lossy()));
+        if let Some(parent) = dir.parent() {
+            let cookies_file = parent.join("cookies").join("cookies.json");
+            cmd.arg(format!(
+                "-Ddmanga.cookies.file={}",
+                cookies_file.to_string_lossy()
+            ));
+        }
     }
     cmd.arg("-jar")
         .arg(runner_jar)

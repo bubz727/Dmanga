@@ -67,7 +67,10 @@ Examples:
 
 const AUTH_AFTER_HELP: &str = "\
 Examples:
-  dmanga auth https://example.com";
+  dmanga auth https://example.com
+  dmanga auth --list
+  dmanga auth --clear example.com
+  dmanga auth --clear all";
 
 const CONFIG_AFTER_HELP: &str = "\
 Examples:
@@ -239,12 +242,20 @@ pub enum Command {
         output: Option<PathBuf>,
     },
 
-    /// Open a browser window for manual Cloudflare or site verification
+    /// Log in to a site, verify Cloudflare, or manage saved session cookies
     #[command(after_help = AUTH_AFTER_HELP)]
     Auth {
-        /// Target website URL (e.g. https://example.com)
+        /// Target website URL to log in or verify (e.g. https://example.com)
         #[arg(value_name = "URL")]
-        url: String,
+        url: Option<String>,
+
+        /// List saved domains and cookie names
+        #[arg(long)]
+        list: bool,
+
+        /// Clear saved cookies for a domain (or "all" to clear everything)
+        #[arg(long, value_name = "DOMAIN")]
+        clear: Option<String>,
     },
 
     /// View or modify persistent Dmanga settings (config.json)
@@ -475,7 +486,9 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Some(Command::Auth { url }) => commands::auth::handle(&store, &url).await,
+        Some(Command::Auth { url, list, clear }) => {
+            commands::auth::handle(&store, url.as_deref(), list, clear.as_deref()).await
+        }
         Some(Command::Config { action }) => commands::config::handle(&store, action).await,
         Some(Command::Update { check, pre, force }) => {
             commands::update::handle(check, pre, force).await

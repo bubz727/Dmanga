@@ -95,6 +95,50 @@ impl CookieStore {
             .join("; ");
         Some(joined)
     }
+
+    /// Returns all persisted `(domain, session)` entries in deterministic sorted order.
+    pub async fn list_sessions(&self) -> Vec<(String, DomainSession)> {
+        let guard = self.inner.read().await;
+        guard
+            .domains
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// Removes saved sessions matching `host` (or any subdomain of `host`) and persists atomically.
+    /// Returns the number of domain entries removed.
+    pub async fn remove_domain(&self, host: &str) -> Result<usize> {
+        let key = normalize_key(host.trim_start_matches('.'));
+        let (removed, bytes) = {
+            let mut guard = self.inner.write().await;
+            let before = guard.domains.len();
+            guard
+                .domains
+                .retain(|k, _| k != &key && !k.ends_with(&format!(".{key}")));
+            let removed = before.saturating_sub(guard.domains.len());
+            (removed, serde_json::to_vec_pretty(&*guard)?)
+        };
+        if removed > 0 {
+            write_atomic(&self.file_path, &bytes).await?;
+        }
+        Ok(removed)
+    }
+
+    /// Removes all saved domain sessions and persists atomically.
+    /// Returns the number of domain entries removed.
+    pub async fn clear_all(&self) -> Result<usize> {
+        let (removed, bytes) = {
+            let mut guard = self.inner.write().await;
+            let removed = guard.domains.len();
+            guard.domains.clear();
+            (removed, serde_json::to_vec_pretty(&*guard)?)
+        };
+        if removed > 0 {
+            write_atomic(&self.file_path, &bytes).await?;
+        }
+        Ok(removed)
+    }
 }
 
 fn normalize_key(host: &str) -> String {

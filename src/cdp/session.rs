@@ -43,6 +43,7 @@ impl CdpBrowserSession {
         let port = pick_free_local_port().await?;
         let session_dir = profile_dir.join(format!("session-{}-{port}", std::process::id()));
         tokio::fs::create_dir_all(&session_dir).await?;
+        write_doh_local_state(&session_dir).await;
 
         let mut cmd = Command::new(browser);
         cmd.arg(format!("--remote-debugging-port={port}"))
@@ -158,18 +159,12 @@ impl CdpBrowserSession {
         let resp = self
             .send_cdp("Network.getCookies", json!({ "urls": [url] }))
             .await?;
-        let arr = resp
-            .pointer("/result/cookies")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut out = Vec::with_capacity(arr.len());
-        for item in arr {
-            if let Ok(rec) = serde_json::from_value::<CookieRecord>(item) {
-                out.push(rec);
-            }
-        }
-        Ok(out)
+        Ok(parse_cookie_array(&resp))
+    }
+
+    pub(crate) async fn fetch_all_cookies(&mut self) -> Result<Vec<CookieRecord>> {
+        let resp = self.send_cdp("Network.getAllCookies", json!({})).await?;
+        Ok(parse_cookie_array(&resp))
     }
 
     pub(crate) async fn wait_for_js_calls(&mut self, max_wait: Duration) {
@@ -320,4 +315,38 @@ async fn wait_for_page_ws_url(port: u16) -> Result<String> {
         method: "cdp.launch".to_string(),
         timeout_secs: 15,
     })
+}
+
+fn parse_cookie_array(resp: &Value) -> Vec<CookieRecord> {
+    let arr = resp
+        .pointer("/result/cookies")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Ok(rec) = serde_json::from_value::<CookieRecord>(item) {
+            out.push(rec);
+        }
+    }
+    out
+}
+
+/// Pre-populates Chromium's `Local State` with DNS-over-HTTPS so isolated CDP profiles
+/// bypass transparent UDP-53 DNS hijacking by ISPs. Set `DMANGA_DOH_URL=off` to disable.
+async fn write_doh_local_state(session_dir: &Path) {
+    let template = match std::env::var("DMANGA_DOH_URL") {
+        Ok(val) if val.trim().eq_ignore_ascii_case("off") => return,
+        Ok(val) if !val.trim().is_empty() => val.trim().to_string(),
+        _ => "https://cloudflare-dns.com/dns-query".to_string(),
+    };
+    let local_state = json!({
+        "dns_over_https": {
+            "mode": "secure",
+            "templates": template
+        }
+    });
+    if let Ok(bytes) = serde_json::to_vec(&local_state) {
+        let _ = tokio::fs::write(session_dir.join("Local State"), bytes).await;
+    }
 }

@@ -135,6 +135,109 @@ impl CdpController {
         res
     }
 
+    /// Launches a visible CDP browser on `url` and waits until the user completes interactive
+    /// site login or verification (signaled by pressing Enter), then persists all captured
+    /// session cookies and the browser User-Agent to `CookieStore`.
+    pub async fn interactive_login(&self, url: &str) -> Result<CloudflareSolution> {
+        let host = normalize_host(url)?;
+        let domain_lock = self.domain_lock(&host).await;
+        let _guard = domain_lock.lock().await;
+
+        let mut session = CdpBrowserSession::launch(&self.profile_dir, false).await?;
+        session.send_cdp("Network.enable", json!({})).await?;
+        session.send_cdp("Page.enable", json!({})).await?;
+
+        if let Some(existing) = self.cookie_store.get_session(&host).await {
+            session.inject_cookies(url, &existing.cookies).await;
+        }
+
+        session
+            .send_cdp("Page.navigate", json!({ "url": url }))
+            .await?;
+
+        // Wait for user to finish logging in and press Enter (or Ctrl+C to cancel).
+        let mut enter_task = tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+        });
+        let cancelled = tokio::select! {
+            _ = &mut enter_task => false,
+            _ = tokio::signal::ctrl_c() => true,
+        };
+
+        if cancelled {
+            session.close().await;
+            return Err(DmangaError::Rpc {
+                code: -32016,
+                kind: "AUTH_CANCELLED".to_string(),
+                message: "interactive login cancelled by user".to_string(),
+            });
+        }
+
+        let ua_resp = session
+            .send_cdp(
+                "Runtime.evaluate",
+                json!({ "expression": "navigator.userAgent", "returnByValue": true }),
+            )
+            .await
+            .ok();
+        let user_agent = ua_resp
+            .as_ref()
+            .and_then(|v| v.pointer("/result/result/value"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(default_user_agent);
+
+        let all_cookies = match session.fetch_all_cookies().await {
+            Ok(list) if !list.is_empty() => list,
+            _ => session.fetch_cookies(url).await.unwrap_or_default(),
+        };
+
+        session.close().await;
+
+        // Group cookies by normalized domain so both the main host and API/CDN subdomains
+        // receive their authenticated session cookies.
+        let mut by_domain: HashMap<String, Vec<CookieRecord>> = HashMap::new();
+        for cookie in &all_cookies {
+            let dom = cookie
+                .domain
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let key = if dom.is_empty() { host.clone() } else { dom };
+            by_domain.entry(key).or_default().push(cookie.clone());
+        }
+        // Also ensure the target host entry always exists with all matching cookies.
+        let host_cookies: Vec<CookieRecord> = all_cookies
+            .iter()
+            .filter(|c| {
+                let dom = c.domain.trim().trim_start_matches('.').to_ascii_lowercase();
+                dom.is_empty() || host == dom || host.ends_with(&format!(".{dom}"))
+            })
+            .cloned()
+            .collect();
+        if !host_cookies.is_empty() {
+            by_domain.insert(host.clone(), host_cookies);
+        }
+
+        for (domain_key, cookies) in by_domain {
+            self.cookie_store
+                .save_session(
+                    &domain_key,
+                    DomainSession {
+                        user_agent: Some(user_agent.clone()),
+                        cookies,
+                    },
+                )
+                .await?;
+        }
+
+        Ok(CloudflareSolution {
+            cookies: all_cookies,
+            user_agent,
+        })
+    }
+
     /// Opens a persistent headless CDP session for an `android.webkit.WebView` instance.
     pub async fn webview_open(
         &self,

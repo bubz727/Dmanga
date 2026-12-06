@@ -2,17 +2,21 @@ package eu.kanade.tachiyomi.network
 
 import android.content.Context
 import dmanga.runner.rpc.HostBridge
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -92,6 +96,18 @@ class MemoryCookieJar : CookieJar {
     fun putRawCookies(url: HttpUrl, cookies: List<Cookie>) {
         saveFromResponse(url, cookies)
     }
+
+    fun putDomainCookies(domain: String, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val key = domain.trimStart('.').lowercase()
+        val list = store.computeIfAbsent(key) { mutableListOf() }
+        synchronized(list) {
+            for (cookie in cookies) {
+                list.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                list.add(cookie)
+            }
+        }
+    }
 }
 
 /**
@@ -101,6 +117,13 @@ class MemoryCookieJar : CookieJar {
  */
 class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Interceptor {
     private val solvedUserAgents = ConcurrentHashMap<String, String>()
+
+    fun registerUserAgent(domain: String, userAgent: String) {
+        val cleanDomain = domain.trimStart('.').lowercase()
+        if (cleanDomain.isNotBlank() && userAgent.isNotBlank()) {
+            solvedUserAgents[cleanDomain] = userAgent
+        }
+    }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
@@ -193,6 +216,7 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
  */
 class NetworkHelper(@Suppress("UNUSED_PARAMETER") context: Context) {
     val cookieJar: MemoryCookieJar = MemoryCookieJar()
+    private val cloudflareInterceptor: CloudflareInterceptor = CloudflareInterceptor(cookieJar)
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
@@ -201,8 +225,72 @@ class NetworkHelper(@Suppress("UNUSED_PARAMETER") context: Context) {
         .callTimeout(2, TimeUnit.MINUTES)
         .addInterceptor(UncaughtExceptionInterceptor())
         .addInterceptor(UserAgentInterceptor(DEFAULT_USER_AGENT))
-        .addInterceptor(CloudflareInterceptor(cookieJar))
+        .addInterceptor(cloudflareInterceptor)
         .build()
+
+    init {
+        loadPersistedCookies(System.getProperty("dmanga.cookies.file"))
+    }
+
+    /**
+     * Pre-loads persisted session cookies and User-Agents saved by Rust (`cookies.json`,
+     * populated via `dmanga auth` or Cloudflare verification) into OkHttp's [MemoryCookieJar]
+     * so authenticated/paid chapters and protected sources work from the very first request.
+     */
+    internal fun loadPersistedCookies(cookiesFilePath: String?) {
+        if (cookiesFilePath.isNullOrBlank()) return
+        val file = File(cookiesFilePath)
+        if (!file.isFile) return
+
+        runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            val domains = root["domains"]?.jsonObject ?: return
+            for ((host, sessionElem) in domains) {
+                val session = sessionElem.jsonObject
+                val ua = session["userAgent"]?.jsonPrimitive?.content.orEmpty()
+                if (ua.isNotBlank()) {
+                    cloudflareInterceptor.registerUserAgent(host, ua)
+                }
+
+                val parsed = session["cookies"]?.jsonArray?.mapNotNull { elem ->
+                    val obj = elem.jsonObject
+                    val name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val value = obj["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val domain = (obj["domain"]?.jsonPrimitive?.content ?: host).trimStart('.')
+                    val path = obj["path"]?.jsonPrimitive?.content ?: "/"
+                    val secure = obj["secure"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val httpOnly = obj["httpOnly"]?.jsonPrimitive?.booleanOrNull ?: false
+                    runCatching {
+                        Cookie.Builder()
+                            .name(name)
+                            .value(value)
+                            .domain(domain)
+                            .path(path)
+                            .apply {
+                                if (secure) secure()
+                                if (httpOnly) httpOnly()
+                            }
+                            .build()
+                    }.getOrNull()
+                }.orEmpty()
+
+                if (parsed.isNotEmpty()) {
+                    val baseUrl = "https://${host.trimStart('.')}/".toHttpUrlOrNull()
+                    if (baseUrl != null) {
+                        cookieJar.putRawCookies(baseUrl, parsed)
+                    } else {
+                        cookieJar.putDomainCookies(host, parsed)
+                    }
+                    for (cookie in parsed) {
+                        cookieJar.putDomainCookies(cookie.domain, listOf(cookie))
+                        if (ua.isNotBlank()) {
+                            cloudflareInterceptor.registerUserAgent(cookie.domain, ua)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         private const val DEFAULT_USER_AGENT =

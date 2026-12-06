@@ -60,6 +60,82 @@ pub async fn check_version_quick() -> VersionCheck {
     }
 }
 
+/// Silently checks for and installs a newer Dmanga release in the background when
+/// `config.auto_update_dmanga` is enabled. Never modifies Cargo dev build directories
+/// and never returns fatal errors.
+pub async fn try_auto_update_silent() -> Option<String> {
+    let exe_path = current_exe_clean().ok()?;
+    let install_dir = exe_path.parent()?.to_path_buf();
+    if is_cargo_dev_dir(&install_dir) {
+        return None;
+    }
+
+    let current_sv = SemVer::parse(CURRENT_VERSION)?;
+    let include_pre = !current_sv.pre.is_empty();
+    let client = Client::builder()
+        .user_agent(format!("Dmanga/{CURRENT_VERSION}"))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+
+    let release = tokio::time::timeout(
+        Duration::from_secs(6),
+        fetch_target_release(&client, include_pre),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let latest_sv = SemVer::parse(&release.tag_name)?;
+    if latest_sv <= current_sv {
+        return None;
+    }
+
+    let (bundle_name, asset_name) = platform_asset_names().ok()?;
+    let bundle_asset = release.assets.iter().find(|a| a.name == asset_name)?;
+    let checksum_asset = release.assets.iter().find(|a| {
+        a.name.eq_ignore_ascii_case("SHA256SUMS.txt")
+            || a.name.eq_ignore_ascii_case("checksums.txt")
+    });
+
+    let temp_root =
+        std::env::temp_dir().join(format!("dmanga-autoupdate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    std::fs::create_dir_all(&temp_root).ok()?;
+
+    let outcome = async {
+        let archive_path = temp_root.join(&asset_name);
+        download_file(&client, &bundle_asset.browser_download_url, &archive_path).await?;
+        if let Some(cs) = checksum_asset {
+            let cs_text = client
+                .get(&cs.browser_download_url)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
+            if let Some(expected) = parse_checksum_for_asset(&cs_text, &asset_name) {
+                let actual = sha256_file(&archive_path)?;
+                if !actual.eq_ignore_ascii_case(&expected) {
+                    bail!("checksum mismatch");
+                }
+            }
+        }
+        let extract_dir = temp_root.join("extract");
+        std::fs::create_dir_all(&extract_dir)?;
+        extract_archive(&archive_path, &extract_dir).await?;
+        let payload_dir = {
+            let nested = extract_dir.join(&bundle_name);
+            if nested.is_dir() { nested } else { extract_dir }
+        };
+        apply_bundle(&payload_dir, &install_dir, &exe_path)?;
+        Ok::<String, anyhow::Error>(release.tag_name)
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+    outcome.ok()
+}
+
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,

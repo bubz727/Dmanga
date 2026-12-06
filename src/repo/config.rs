@@ -30,6 +30,10 @@ pub struct AppConfig {
     pub image_format: ImageFormat,
     /// Chapter output container format (`folder`, `cbz`, `zip`, `sevenZ`, `pdf`).
     pub output_format: OutputFormat,
+    /// When true, outdated installed Keiyoushi extensions are updated automatically on startup.
+    pub auto_update_extensions: bool,
+    /// When true, Dmanga checks and applies newer releases automatically in the background.
+    pub auto_update_dmanga: bool,
 }
 
 impl Default for AppConfig {
@@ -45,6 +49,8 @@ impl Default for AppConfig {
             page_padding: 3,
             image_format: ImageFormat::Original,
             output_format: OutputFormat::Folder,
+            auto_update_extensions: false,
+            auto_update_dmanga: false,
         }
     }
 }
@@ -99,6 +105,8 @@ mod tests {
             page_padding: 12,
             image_format: ImageFormat::Webp,
             output_format: OutputFormat::Cbz,
+            auto_update_extensions: true,
+            auto_update_dmanga: true,
         };
         cfg.save(&path).await.expect("save");
 
@@ -113,6 +121,8 @@ mod tests {
         assert_eq!(loaded.page_padding, 6);
         assert_eq!(loaded.image_format, ImageFormat::Webp);
         assert_eq!(loaded.output_format, OutputFormat::Cbz);
+        assert!(loaded.auto_update_extensions);
+        assert!(loaded.auto_update_dmanga);
         cfg.normalize();
         assert_eq!(cfg, loaded);
     }

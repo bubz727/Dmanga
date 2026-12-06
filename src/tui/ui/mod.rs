@@ -2,7 +2,7 @@ mod browse;
 mod detail;
 mod downloads;
 mod extensions;
-mod settings;
+pub(crate) mod settings;
 mod widgets;
 
 use ratatui::Frame;

@@ -110,4 +110,45 @@ impl TuiWorker {
             }
         });
     }
+
+    /// Automatically syncs and updates any outdated installed extensions in the background.
+    pub fn auto_update_outdated_extensions(&self) {
+        let store = Arc::clone(&self.store);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let Ok(report) = store.update(None).await else {
+                return;
+            };
+            if report.updated.is_empty() {
+                return;
+            }
+            if let Ok(index) = store.load_catalog().await {
+                let installed = store
+                    .load_installed()
+                    .await
+                    .map(|r| r.extensions.into_values().collect())
+                    .unwrap_or_default();
+                let _ = tx.send(BgEvent::CatalogLoaded {
+                    extensions: index.extension_list.extensions,
+                    installed,
+                });
+            }
+            let _ = tx.send(BgEvent::Status(format!(
+                "Auto-updated {} extension(s).",
+                report.updated.len()
+            )));
+        });
+    }
+
+    /// Silently checks for and installs a newer Dmanga release in the background.
+    pub fn auto_update_dmanga(&self) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            if let Some(tag) = crate::cli::commands::update::try_auto_update_silent().await {
+                let _ = tx.send(BgEvent::Status(format!(
+                    "Auto-updated Dmanga to {tag} (restart to use new version)."
+                )));
+            }
+        });
+    }
 }

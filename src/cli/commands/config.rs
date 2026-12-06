@@ -61,6 +61,11 @@ fn config_rows(cfg: &AppConfig) -> Vec<Vec<String>> {
         ),
         row("force-redownload", cfg.force_redownload.to_string()),
         row("default-lang", cfg.default_lang.clone()),
+        row(
+            "auto-update-extensions",
+            cfg.auto_update_extensions.to_string(),
+        ),
+        row("auto-update-dmanga", cfg.auto_update_dmanga.to_string()),
     ]
 }
 
@@ -86,6 +91,8 @@ fn get_value(cfg: &AppConfig, key: &str) -> Result<String> {
         "maxconcurrentchapters" => Ok(cfg.max_concurrent_chapters.to_string()),
         "forceredownload" => Ok(cfg.force_redownload.to_string()),
         "defaultlang" => Ok(cfg.default_lang.clone()),
+        "autoupdateextensions" => Ok(cfg.auto_update_extensions.to_string()),
+        "autoupdatedmanga" => Ok(cfg.auto_update_dmanga.to_string()),
         _ => bail!(
             "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
         ),
@@ -172,11 +179,7 @@ fn set_value(cfg: &mut AppConfig, key: &str, raw_value: &str) -> Result<(&'stati
             Ok(("max-concurrent-chapters", n.to_string()))
         }
         "forceredownload" => {
-            let b = match val.to_ascii_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => true,
-                "false" | "0" | "no" | "off" => false,
-                _ => bail!("invalid force-redownload '{val}'; expected true or false"),
-            };
+            let b = parse_bool("force-redownload", val)?;
             cfg.force_redownload = b;
             Ok(("force-redownload", b.to_string()))
         }
@@ -187,9 +190,27 @@ fn set_value(cfg: &mut AppConfig, key: &str, raw_value: &str) -> Result<(&'stati
             cfg.default_lang = val.to_ascii_lowercase();
             Ok(("default-lang", cfg.default_lang.clone()))
         }
+        "autoupdateextensions" => {
+            let b = parse_bool("auto-update-extensions", val)?;
+            cfg.auto_update_extensions = b;
+            Ok(("auto-update-extensions", b.to_string()))
+        }
+        "autoupdatedmanga" => {
+            let b = parse_bool("auto-update-dmanga", val)?;
+            cfg.auto_update_dmanga = b;
+            Ok(("auto-update-dmanga", b.to_string()))
+        }
         _ => bail!(
             "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
         ),
+    }
+}
+
+fn parse_bool(key: &str, val: &str) -> Result<bool> {
+    match val.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => bail!("invalid {key} '{val}'; expected true or false"),
     }
 }
 
@@ -229,6 +250,14 @@ mod tests {
 
         let (k, v) = set_value(&mut cfg, "theme", "dracula").expect("theme");
         assert_eq!((k, v.as_str()), ("theme", "Dracula"));
+
+        let (k, v) = set_value(&mut cfg, "auto-update-extensions", "true").expect("auto ext");
+        assert_eq!((k, v.as_str()), ("auto-update-extensions", "true"));
+        assert!(cfg.auto_update_extensions);
+
+        let (k, v) = set_value(&mut cfg, "autoUpdateDmanga", "on").expect("auto dmanga");
+        assert_eq!((k, v.as_str()), ("auto-update-dmanga", "true"));
+        assert!(cfg.auto_update_dmanga);
 
         assert!(set_value(&mut cfg, "concurrency", "99").is_err());
         assert!(set_value(&mut cfg, "unknown-key", "x").is_err());

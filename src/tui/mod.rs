@@ -91,6 +91,12 @@ pub async fn run(
         config.max_concurrent_chapters,
     );
     worker.load_initial_catalog(false);
+    if config.auto_update_extensions {
+        worker.auto_update_outdated_extensions();
+    }
+    if config.auto_update_dmanga {
+        worker.auto_update_dmanga();
+    }
 
     let mut app = AppState::new(config, config_path, output_override);
     let mut guard = TerminalGuard::init()?;

@@ -62,6 +62,14 @@ jobs:
         shell: pwsh
         run: .\scripts\build-release.ps1 -SkipRunner
 
+      - name: Smoke test bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "dist\${{ matrix.bundle }}\dmanga.exe"
+          & $exe --version
+          & $exe doctor
+
       - name: Build release bundle (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -77,6 +85,13 @@ jobs:
             --strip-debug --no-man-pages --no-header-files --compress=2 \
             --output "dist/${BUNDLE}/jre"
           tar -C dist -czf "dist/${BUNDLE}.tar.gz" "${BUNDLE}"
+
+      - name: Smoke test bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          "./dist/${{ matrix.bundle }}/dmanga" --version
+          "./dist/${{ matrix.bundle }}/dmanga" doctor
 
       - uses: actions/upload-artifact@v4
         with:

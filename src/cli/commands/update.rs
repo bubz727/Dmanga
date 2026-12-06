@@ -700,8 +700,11 @@ cafebabe99 *dmanga-windows-x86_64.zip
 
     #[test]
     fn detects_cargo_dev_target_dirs() {
-        assert!(is_cargo_dev_dir(Path::new(r"C:\Bubz\Dmanga\target\debug")));
-        assert!(is_cargo_dev_dir(Path::new("/repo/target/release")));
-        assert!(!is_cargo_dev_dir(Path::new(r"C:\Users\me\AppData\Local\Programs\Dmanga")));
+        let debug_dir = PathBuf::from("repo").join("target").join("debug");
+        let release_dir = PathBuf::from("repo").join("target").join("release");
+        let install_dir = PathBuf::from("programs").join("Dmanga");
+        assert!(is_cargo_dev_dir(&debug_dir));
+        assert!(is_cargo_dev_dir(&release_dir));
+        assert!(!is_cargo_dev_dir(&install_dir));
     }
 }

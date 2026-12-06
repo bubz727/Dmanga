@@ -220,25 +220,22 @@ mod tests {
 
     #[test]
     fn purge_root_strips_trailing_data_segment() {
-        let paths = AppPaths::from_root(PathBuf::from(r"C:\Users\me\AppData\Local\Dmanga\data"));
-        assert_eq!(
-            resolve_purge_root(&paths),
-            PathBuf::from(r"C:\Users\me\AppData\Local\Dmanga")
-        );
+        let base = PathBuf::from("Users").join("me").join("Dmanga");
+        let paths = AppPaths::from_root(base.join("data"));
+        assert_eq!(resolve_purge_root(&paths), base);
 
-        let custom = AppPaths::from_root(PathBuf::from(r"C:\custom\dmanga_state"));
-        assert_eq!(
-            resolve_purge_root(&custom),
-            PathBuf::from(r"C:\custom\dmanga_state")
-        );
+        let custom_root = PathBuf::from("custom").join("dmanga_state");
+        let custom = AppPaths::from_root(custom_root.clone());
+        assert_eq!(resolve_purge_root(&custom), custom_root);
     }
 
     #[test]
     fn protects_cargo_dev_directories() {
-        assert!(is_cargo_dev_dir(Path::new(r"C:\Bubz\Dmanga\target\debug")));
-        assert!(is_cargo_dev_dir(Path::new("/repo/target/release")));
-        assert!(!is_cargo_dev_dir(Path::new(
-            r"C:\Users\me\AppData\Local\Programs\Dmanga"
-        )));
+        let debug_dir = PathBuf::from("repo").join("target").join("debug");
+        let release_dir = PathBuf::from("repo").join("target").join("release");
+        let install_dir = PathBuf::from("programs").join("Dmanga");
+        assert!(is_cargo_dev_dir(&debug_dir));
+        assert!(is_cargo_dev_dir(&release_dir));
+        assert!(!is_cargo_dev_dir(&install_dir));
     }
 }

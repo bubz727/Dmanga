@@ -11,6 +11,7 @@ AGENTS.md
 /prd/
 
 # Local runtime data & temporary files
+/.dmanga-dev/
 /downloads/
 *.part
 *.tmp

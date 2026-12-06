@@ -17,31 +17,16 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// Resolves the default OS data directory, honoring `DMANGA_DATA_DIR` when set.
+    /// Resolves the application data directory, honoring `DMANGA_DATA_DIR` when set.
     ///
-    /// On Windows this resolves to `%LOCALAPPDATA%\Dmanga\data`. If an older installation exists at
-    /// the legacy `%LOCALAPPDATA%\dmanga\Dmanga\data` directory and the new location is still empty,
-    /// existing state (`repo/`, `extensions/`, `prefs/`, `cookies/`, `config.json`) is migrated once.
+    /// - In debug/dev builds (`cfg!(debug_assertions)`), defaults to `<repo>/.dmanga-dev` so local
+    ///   development never pollutes the installed user data directory.
+    /// - In release builds, resolves to the OS data directory (`%LOCALAPPDATA%\Dmanga\data` on
+    ///   Windows). If an older installation exists at `%LOCALAPPDATA%\dmanga\Dmanga\data` and the
+    ///   new location is still empty, existing state is migrated once.
     pub fn resolve() -> Result<Self> {
-        if let Ok(custom) = std::env::var("DMANGA_DATA_DIR")
-            && !custom.trim().is_empty()
-        {
-            return Ok(Self {
-                root: PathBuf::from(custom),
-            });
-        }
-
-        let root = ProjectDirs::from("", "", "Dmanga")
-            .map(|dirs| dirs.data_local_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from(".dmanga"));
-
-        if let Some(legacy_dirs) = ProjectDirs::from("io", "dmanga", "Dmanga") {
-            let legacy_root = legacy_dirs.data_local_dir();
-            if legacy_root != root {
-                let _ = migrate_legacy_data_dir(legacy_root, &root);
-            }
-        }
-
+        let custom = std::env::var("DMANGA_DATA_DIR").ok();
+        let root = resolve_root(custom.as_deref(), cfg!(debug_assertions));
         Ok(Self { root })
     }
 
@@ -99,6 +84,30 @@ impl AppPaths {
         tokio::fs::create_dir_all(self.themes_dir()).await?;
         Ok(())
     }
+}
+
+/// Resolves the root data directory from an optional `DMANGA_DATA_DIR` override and build mode.
+fn resolve_root(custom_env: Option<&str>, is_dev: bool) -> PathBuf {
+    if let Some(custom) = custom_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(custom);
+    }
+
+    if is_dev {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".dmanga-dev");
+    }
+
+    let root = ProjectDirs::from("", "", "Dmanga")
+        .map(|dirs| dirs.data_local_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(".dmanga"));
+
+    if let Some(legacy_dirs) = ProjectDirs::from("io", "dmanga", "Dmanga") {
+        let legacy_root = legacy_dirs.data_local_dir();
+        if legacy_root != root {
+            let _ = migrate_legacy_data_dir(legacy_root, &root);
+        }
+    }
+
+    root
 }
 
 /// Atomically writes bytes to `target` via a sibling `.tmp` file to prevent partial/corrupted state.
@@ -192,6 +201,27 @@ fn cleanup_empty_legacy_parents(legacy: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dev_mode_uses_isolated_repo_data_dir() {
+        let resolved = resolve_root(None, true);
+        assert_eq!(
+            resolved,
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".dmanga-dev")
+        );
+    }
+
+    #[test]
+    fn custom_env_overrides_dev_and_release_modes() {
+        let custom = PathBuf::from("/tmp/dmanga-custom");
+        let custom_str = custom.to_string_lossy();
+        assert_eq!(resolve_root(Some(&custom_str), true), custom);
+        assert_eq!(resolve_root(Some(&custom_str), false), custom);
+        assert_eq!(
+            resolve_root(Some("   "), true),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".dmanga-dev")
+        );
+    }
 
     #[test]
     fn windows_default_path_omits_duplicate_org_segment() {

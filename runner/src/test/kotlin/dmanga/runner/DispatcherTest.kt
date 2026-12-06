@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import eu.kanade.tachiyomi.network.CloudflareInterceptor
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import kotlin.test.Test
@@ -113,5 +115,17 @@ class DispatcherTest {
 
         val plain = Html.fromHtml("<b>Solo &amp; Leveling</b><br/>Ch. 1", Html.FROM_HTML_MODE_LEGACY).toString()
         assertEquals("Solo & Leveling Ch. 1", plain)
+    }
+
+    @Test
+    fun wafChallengeJsonResolvesAgainstOrigin() {
+        val apiUrl = "https://comix.to/api/v2/manga?page=1".toHttpUrl()
+        val resolved = CloudflareInterceptor.parseWafChallengeUrl(
+            apiUrl,
+            """{"error":"captcha_required","challenge":"/@waf/challenge"}""",
+        )
+        assertEquals("https://comix.to/@waf/challenge", resolved?.toString())
+        assertEquals(null, CloudflareInterceptor.parseWafChallengeUrl(apiUrl, """{"error":"forbidden"}"""))
+        assertEquals(null, CloudflareInterceptor.parseWafChallengeUrl(apiUrl, "<html>blocked</html>"))
     }
 }

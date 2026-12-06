@@ -206,6 +206,33 @@ internal class PersistentSharedPreferences(private val backingFile: File?) : Sha
 }
 
 /**
+ * Minimal desktop shim for Android's [ContextWrapper].
+ */
+open class ContextWrapper(private var base: Context? = null) : Context() {
+    open fun getBaseContext(): Context? = base
+
+    protected open fun attachBaseContext(base: Context?) {
+        this.base = base
+    }
+}
+
+/**
+ * Minimal desktop shim for Android's [DialogInterface].
+ */
+interface DialogInterface {
+    fun cancel() {}
+    fun dismiss() {}
+
+    fun interface OnCancelListener {
+        fun onCancel(dialog: DialogInterface)
+    }
+
+    fun interface OnDismissListener {
+        fun onDismiss(dialog: DialogInterface)
+    }
+}
+
+/**
  * Minimal shim for Android's [Intent].
  */
 open class Intent(val action: String? = null, val data: android.net.Uri? = null) {

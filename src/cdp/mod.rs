@@ -86,11 +86,13 @@ impl CdpController {
         &self.cookie_store
     }
 
-    /// Launches a deduplicated visible CDP browser session to solve a Cloudflare challenge for `url`.
+    /// Launches a deduplicated visible CDP browser session to solve a Cloudflare or custom WAF
+    /// challenge (such as `/@waf/challenge` Turnstile gateways) for `url`.
     pub async fn solve_cloudflare(
         &self,
         url: &str,
         fallback_user_agent: Option<&str>,
+        custom_challenge: bool,
     ) -> Result<CloudflareSolution> {
         let host = normalize_host(url)?;
         let domain_lock = self.domain_lock(&host).await;
@@ -109,7 +111,8 @@ impl CdpController {
             }
         }
 
-        if let Some(session) = self.cookie_store.get_session(&host).await
+        if !custom_challenge
+            && let Some(session) = self.cookie_store.get_session(&host).await
             && session
                 .cookies
                 .iter()
@@ -124,7 +127,9 @@ impl CdpController {
             });
         }
 
-        let res = self.run_cf_session(url, &host, fallback_user_agent).await;
+        let res = self
+            .run_cf_session(url, &host, fallback_user_agent, custom_challenge)
+            .await;
         if res.is_err() {
             let mut cooldowns = self.failure_cooldowns.lock().await;
             cooldowns.insert(
@@ -263,13 +268,13 @@ impl CdpController {
                 .send_cdp("Network.setExtraHTTPHeaders", json!({ "headers": headers }))
                 .await;
         }
+        let _ = session
+            .send_cdp(
+                "Runtime.addBinding",
+                json!({ "name": "__dmanga_js_bridge" }),
+            )
+            .await;
         if !js_interfaces.is_empty() {
-            let _ = session
-                .send_cdp(
-                    "Runtime.addBinding",
-                    json!({ "name": "__dmanga_js_bridge" }),
-                )
-                .await;
             let bootstrap_js = build_js_interface_shim(js_interfaces);
             let _ = session
                 .send_cdp(
@@ -320,12 +325,17 @@ impl CdpController {
         if let Some(ref h) = host
             && !cookies.is_empty()
         {
+            let existing_ua = self
+                .cookie_store
+                .get_session(h)
+                .await
+                .and_then(|s| s.user_agent);
             let _ = self
                 .cookie_store
                 .save_session(
                     h,
                     DomainSession {
-                        user_agent: None,
+                        user_agent: existing_ua,
                         cookies: cookies.clone(),
                     },
                 )
@@ -354,12 +364,14 @@ impl CdpController {
         })
     }
 
-    /// Evaluates JavaScript inside an already-open WebView CDP session.
+    /// Evaluates JavaScript inside an already-open WebView CDP session, injecting any
+    /// `@JavascriptInterface` shims registered after `loadUrl` / `loadDataWithBaseURL`.
     pub async fn webview_eval(
         &self,
         session_id: &str,
         script: &str,
         wait_ms: u64,
+        js_interfaces: &HashMap<String, Vec<String>>,
     ) -> Result<WebViewLoadResult> {
         let mut map = self.active_webviews.lock().await;
         let session = map.get_mut(session_id).ok_or_else(|| DmangaError::Rpc {
@@ -367,6 +379,16 @@ impl CdpController {
             kind: "WEBVIEW_CLOSED".to_string(),
             message: format!("WebView session not found: {session_id}"),
         })?;
+
+        if !js_interfaces.is_empty() {
+            let shim_js = build_js_interface_shim(js_interfaces);
+            let _ = session
+                .send_cdp(
+                    "Runtime.evaluate",
+                    json!({ "expression": shim_js, "returnByValue": true }),
+                )
+                .await;
+        }
 
         let res = session
             .send_cdp(
@@ -418,10 +440,16 @@ impl CdpController {
         url: &str,
         host: &str,
         fallback_user_agent: Option<&str>,
+        custom_challenge: bool,
     ) -> Result<CloudflareSolution> {
         let mut session = CdpBrowserSession::launch(&self.profile_dir, false).await?;
         session.send_cdp("Network.enable", json!({})).await?;
         session.send_cdp("Page.enable", json!({})).await?;
+
+        if let Some(existing) = self.cookie_store.get_session(host).await {
+            session.inject_cookies(url, &existing.cookies).await;
+        }
+
         session
             .send_cdp("Page.navigate", json!({ "url": url }))
             .await?;
@@ -441,10 +469,16 @@ impl CdpController {
             .or_else(|| fallback_user_agent.map(ToOwned::to_owned))
             .unwrap_or_else(default_user_agent);
 
+        let challenge_path = url::Url::parse(url)
+            .ok()
+            .map(|u| u.path().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+
         let deadline = Instant::now() + Duration::from_secs(CF_SOLVE_TIMEOUT_SECS);
         let mut solved_cookies = Vec::new();
         while Instant::now() < deadline {
-            if let Ok(cookies) = session.fetch_cookies(url).await
+            if !custom_challenge
+                && let Ok(cookies) = session.fetch_cookies(url).await
                 && cookies
                     .iter()
                     .any(|c| c.name == "cf_clearance" && c.value.len() > 5)
@@ -452,6 +486,27 @@ impl CdpController {
                 solved_cookies = cookies;
                 break;
             }
+
+            if custom_challenge
+                && let Ok(loc_resp) = session
+                    .send_cdp(
+                        "Runtime.evaluate",
+                        json!({ "expression": "window.location.href", "returnByValue": true }),
+                    )
+                    .await
+                && let Some(current_href) = loc_resp
+                    .pointer("/result/result/value")
+                    .and_then(Value::as_str)
+                && is_redirected_from_challenge(current_href, host, &challenge_path)
+            {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let host_cookies = collect_host_cookies(&mut session, url, host).await;
+                if !host_cookies.is_empty() {
+                    solved_cookies = host_cookies;
+                    break;
+                }
+            }
+
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
 
@@ -492,4 +547,83 @@ impl CdpController {
 fn default_user_agent() -> String {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         .to_string()
+}
+
+/// Returns true once the browser has navigated from a custom WAF challenge path
+/// (e.g. `/@waf/challenge`) to another page on the same host (or subdomain).
+fn is_redirected_from_challenge(current_href: &str, target_host: &str, challenge_path: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(current_href) else {
+        return false;
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(cur_host) = parsed.host_str() else {
+        return false;
+    };
+    let cur_host = cur_host.trim_start_matches("www.").to_ascii_lowercase();
+    let same_site = cur_host == target_host
+        || cur_host.ends_with(&format!(".{target_host}"))
+        || target_host.ends_with(&format!(".{cur_host}"));
+    if !same_site {
+        return false;
+    }
+    let cur_path = parsed.path().trim_end_matches('/');
+    !challenge_path.is_empty() && cur_path != challenge_path && !cur_path.starts_with(challenge_path)
+}
+
+async fn collect_host_cookies(
+    session: &mut CdpBrowserSession,
+    url: &str,
+    host: &str,
+) -> Vec<CookieRecord> {
+    let all = match session.fetch_all_cookies().await {
+        Ok(list) if !list.is_empty() => list,
+        _ => session.fetch_cookies(url).await.unwrap_or_default(),
+    };
+    all.into_iter()
+        .filter(|c| {
+            let dom = c.domain.trim().trim_start_matches('.').to_ascii_lowercase();
+            dom.is_empty() || host == dom || host.ends_with(&format!(".{dom}"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_redirect_away_from_waf_challenge() {
+        assert!(!is_redirected_from_challenge(
+            "about:blank",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+        assert!(!is_redirected_from_challenge(
+            "https://comix.to/@waf/challenge",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+        assert!(!is_redirected_from_challenge(
+            "https://comix.to/@waf/challenge?return=/home",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+        assert!(is_redirected_from_challenge(
+            "https://comix.to/",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+        assert!(is_redirected_from_challenge(
+            "https://comix.to/home",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+        assert!(!is_redirected_from_challenge(
+            "https://challenges.cloudflare.com/turnstile",
+            "comix.to",
+            "/@waf/challenge"
+        ));
+    }
 }

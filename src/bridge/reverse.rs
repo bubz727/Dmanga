@@ -33,10 +33,14 @@ pub(crate) async fn dispatch_reverse_rpc(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let ua = params.get("userAgent").and_then(Value::as_str);
+            let custom_challenge = params
+                .get("customChallenge")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !quiet_stderr {
-                eprintln!("[cdp] Solving Cloudflare challenge for {url}...");
+                eprintln!("[cdp] Solving WAF/Cloudflare challenge for {url}...");
             }
-            match cdp.solve_cloudflare(url, ua).await {
+            match cdp.solve_cloudflare(url, ua, custom_challenge).await {
                 Ok(sol) => serde_json::to_value(sol).map_err(DmangaError::from),
                 Err(e) => Err(e),
             }
@@ -70,7 +74,11 @@ pub(crate) async fn dispatch_reverse_rpc(
                 .get("waitMs")
                 .and_then(Value::as_u64)
                 .unwrap_or(1_200);
-            match cdp.webview_eval(session_id, script, wait_ms).await {
+            let js_interfaces = extract_string_vec_map(params.get("jsInterfaces"));
+            match cdp
+                .webview_eval(session_id, script, wait_ms, &js_interfaces)
+                .await
+            {
                 Ok(res) => serde_json::to_value(res).map_err(DmangaError::from),
                 Err(e) => Err(e),
             }

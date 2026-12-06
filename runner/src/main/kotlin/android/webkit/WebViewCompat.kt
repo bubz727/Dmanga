@@ -279,15 +279,18 @@ open class WebView(context: Context) : View(context) {
             return
         }
 
+        val jsIfacesJson = buildJsInterfacesParam()
+        val params = LinkedHashMap<String, JsonElement>()
+        params["sessionId"] = JsonPrimitive(sid)
+        params["script"] = JsonPrimitive(script)
+        params["waitMs"] = JsonPrimitive(1_500)
+        if (jsIfacesJson.isNotEmpty()) {
+            params["jsInterfaces"] = JsonObject(jsIfacesJson)
+        }
+
         val result = HostBridge.callHost(
             "host.webviewEval",
-            JsonObject(
-                mapOf(
-                    "sessionId" to JsonPrimitive(sid),
-                    "script" to JsonPrimitive(script),
-                    "waitMs" to JsonPrimitive(1_500),
-                ),
-            ),
+            JsonObject(params),
         ).jsonObject
 
         dispatchJsBridgeCalls(result)

@@ -53,4 +53,49 @@ open class ViewGroup(context: Context? = null) : View(context), ViewParent {
 
     open fun removeView(view: View?) {}
     open fun addView(view: View?) {}
+    open fun addView(view: View?, params: LayoutParams?) {}
+}
+
+/**
+ * Minimal desktop shims for Android's [Window] and [WindowManager.LayoutParams].
+ */
+open class Window {
+    private var attributes: WindowManager.LayoutParams = WindowManager.LayoutParams()
+
+    open fun getAttributes(): WindowManager.LayoutParams = attributes
+    open fun setAttributes(attrs: WindowManager.LayoutParams?) {
+        if (attrs != null) attributes = attrs
+    }
+
+    open fun setLayout(@Suppress("UNUSED_PARAMETER") width: Int, @Suppress("UNUSED_PARAMETER") height: Int) {}
+    open fun setBackgroundDrawable(@Suppress("UNUSED_PARAMETER") drawable: android.graphics.drawable.Drawable?) {}
+    open fun addFlags(@Suppress("UNUSED_PARAMETER") flags: Int) {}
+    open fun clearFlags(@Suppress("UNUSED_PARAMETER") flags: Int) {}
+    open fun requestFeature(@Suppress("UNUSED_PARAMETER") featureId: Int): Boolean = true
+
+    companion object {
+        const val FEATURE_NO_TITLE: Int = 1
+    }
+}
+
+interface WindowManager {
+    open class LayoutParams(
+        width: Int = ViewGroup.LayoutParams.MATCH_PARENT,
+        height: Int = ViewGroup.LayoutParams.MATCH_PARENT,
+    ) : ViewGroup.LayoutParams(width, height) {
+        @JvmField
+        var flags: Int = 0
+
+        @JvmField
+        var gravity: Int = 0
+
+        @JvmField
+        var dimAmount: Float = 0f
+
+        companion object {
+            const val FLAG_DIM_BEHIND: Int = 0x00000002
+            const val FLAG_NOT_TOUCH_MODAL: Int = 0x00000020
+            const val FLAG_LAYOUT_IN_SCREEN: Int = 0x00000100
+        }
+    }
 }

@@ -3,9 +3,11 @@ package eu.kanade.tachiyomi.network
 import android.content.Context
 import dmanga.runner.rpc.HostBridge
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -178,7 +180,8 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
 
         val response = chain.proceed(initialRequest)
 
-        if (!isCloudflareChallenge(response)) {
+        val wafChallengeUrl = extractWafChallengeUrl(response)
+        if (wafChallengeUrl == null && !isCloudflareChallenge(response)) {
             return response
         }
 
@@ -188,35 +191,47 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
 
         response.close()
         val url = initialRequest.url
+        val solveUrl = wafChallengeUrl ?: url
         val ua = initialRequest.header("User-Agent") ?: ""
+        val rpcParams = buildMap<String, JsonElement> {
+            put("url", JsonPrimitive(solveUrl.toString()))
+            put("userAgent", JsonPrimitive(ua))
+            if (wafChallengeUrl != null) {
+                put("customChallenge", JsonPrimitive(true))
+            }
+        }
         val solved = HostBridge.callHost(
             "host.solveCloudflare",
-            JsonObject(
-                mapOf(
-                    "url" to JsonPrimitive(url.toString()),
-                    "userAgent" to JsonPrimitive(ua),
-                ),
-            ),
+            JsonObject(rpcParams),
         ).jsonObject
 
-        val solvedUa = solved["userAgent"]?.jsonPrimitive?.content ?: ua
+        val solvedUa = solved["userAgent"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() && it != "null" } ?: ua
         val parsedCookies = solved["cookies"]?.jsonArray?.mapNotNull { elem ->
             val obj = elem.jsonObject
-            val name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val value = obj["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val domain = (obj["domain"]?.jsonPrimitive?.content ?: url.host).trimStart('.')
-            val path = obj["path"]?.jsonPrimitive?.content ?: "/"
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val value = obj["value"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val domain = (obj["domain"]?.jsonPrimitive?.contentOrNull ?: url.host).trimStart('.')
+            val path = obj["path"]?.jsonPrimitive?.contentOrNull ?: "/"
+            val secure = obj["secure"]?.jsonPrimitive?.booleanOrNull ?: false
+            val httpOnly = obj["httpOnly"]?.jsonPrimitive?.booleanOrNull ?: false
             runCatching {
                 Cookie.Builder()
                     .name(name)
                     .value(value)
                     .domain(domain)
                     .path(path)
+                    .apply {
+                        if (secure) secure()
+                        if (httpOnly) httpOnly()
+                    }
                     .build()
             }.getOrNull()
         }.orEmpty()
 
-        cookieJar.putRawCookies(url, parsedCookies)
+        for (cookie in parsedCookies) {
+            cookieJar.putDomainCookies(cookie.domain, listOf(cookie))
+        }
         if (solvedUa.isNotBlank()) {
             solvedUserAgents[url.host.lowercase()] = solvedUa
             for (cookie in parsedCookies) {
@@ -247,6 +262,29 @@ class CloudflareInterceptor(private val cookieJar: MemoryCookieJar) : Intercepto
         val server = response.header("Server").orEmpty().lowercase()
         val mitigated = response.header("cf-mitigated").orEmpty().lowercase()
         return mitigated.contains("challenge") || server.contains("cloudflare")
+    }
+
+    /**
+     * Detects JSON WAF challenge responses (e.g. `{"error":"captcha_required","challenge":"/@waf/challenge"}`)
+     * returned by API endpoints behind Turnstile/custom WAF gateways and resolves the challenge path
+     * against the request origin so the CDP browser opens the interactive challenge page instead of raw JSON.
+     */
+    internal fun extractWafChallengeUrl(response: Response): HttpUrl? {
+        if (response.code != 403 && response.code != 503) return null
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if (!contentType.contains("json")) return null
+        val body = runCatching { response.peekBody(4096).string() }.getOrNull()?.trim() ?: return null
+        return parseWafChallengeUrl(response.request.url, body)
+    }
+
+    companion object {
+        internal fun parseWafChallengeUrl(requestUrl: HttpUrl, jsonBody: String): HttpUrl? {
+            if (!jsonBody.startsWith("{")) return null
+            val obj = runCatching { Json.parseToJsonElement(jsonBody).jsonObject }.getOrNull() ?: return null
+            val challengePath = obj["challenge"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
+            return requestUrl.resolve(challengePath)
+        }
     }
 }
 
@@ -293,17 +331,19 @@ class NetworkHelper(@Suppress("UNUSED_PARAMETER") context: Context) {
             val domains = root["domains"]?.jsonObject ?: return
             for ((host, sessionElem) in domains) {
                 val session = sessionElem.jsonObject
-                val ua = session["userAgent"]?.jsonPrimitive?.content.orEmpty()
+                val ua = session["userAgent"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                    .orEmpty()
                 if (ua.isNotBlank()) {
                     cloudflareInterceptor.registerUserAgent(host, ua)
                 }
 
                 val parsed = session["cookies"]?.jsonArray?.mapNotNull { elem ->
                     val obj = elem.jsonObject
-                    val name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val value = obj["value"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val domain = (obj["domain"]?.jsonPrimitive?.content ?: host).trimStart('.')
-                    val path = obj["path"]?.jsonPrimitive?.content ?: "/"
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val value = obj["value"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val domain = (obj["domain"]?.jsonPrimitive?.contentOrNull ?: host).trimStart('.')
+                    val path = obj["path"]?.jsonPrimitive?.contentOrNull ?: "/"
                     val secure = obj["secure"]?.jsonPrimitive?.booleanOrNull ?: false
                     val httpOnly = obj["httpOnly"]?.jsonPrimitive?.booleanOrNull ?: false
                     runCatching {

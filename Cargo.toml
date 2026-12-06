@@ -1,6 +1,6 @@
 [package]
 name = "dmanga"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 edition = "2024"
 description = "Interactive TUI and Rich CLI manga hub/downloader powered by Keiyoushi extensions"
 license = "MIT"

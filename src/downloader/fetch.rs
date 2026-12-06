@@ -77,7 +77,7 @@ pub(super) async fn fetch_and_save_page<P: ExtensionProvider>(
             }
             Err(e) => {
                 let _ = tokio::fs::remove_file(&part_path).await;
-                if attempt + 1 == MAX_PAGE_RETRIES {
+                if is_non_retryable_error(&e) || attempt + 1 == MAX_PAGE_RETRIES {
                     return Err(e);
                 }
                 let backoff_ms = 500u64 * (1u64 << attempt);
@@ -114,9 +114,8 @@ pub(super) async fn fetch_direct_bytes(
     }
 
     let resp = http.get(image_url).headers(headers).send().await?;
-    if resp.status() == StatusCode::TOO_MANY_REQUESTS
-        || resp.status() == StatusCode::SERVICE_UNAVAILABLE
-    {
+    let status = resp.status();
+    if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE {
         if let Some(wait_secs) = resp
             .headers()
             .get(RETRY_AFTER)
@@ -126,9 +125,34 @@ pub(super) async fn fetch_direct_bytes(
             tokio::time::sleep(Duration::from_secs(wait_secs.min(15))).await;
         }
         return Err(DmangaError::Rpc {
-            code: i32::from(resp.status().as_u16()),
+            code: i32::from(status.as_u16()),
             kind: "RATE_LIMITED".to_string(),
-            message: format!("HTTP {} from {image_url}", resp.status()),
+            message: format!("HTTP {status} from {image_url}"),
+        });
+    }
+    if status == StatusCode::NOT_FOUND || status == StatusCode::GONE {
+        return Err(DmangaError::Rpc {
+            code: i32::from(status.as_u16()),
+            kind: "NOT_FOUND".to_string(),
+            message: format!("HTTP {status}: image not found at {image_url}"),
+        });
+    }
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(DmangaError::Rpc {
+            code: i32::from(status.as_u16()),
+            kind: "UNAUTHORIZED".to_string(),
+            message: format!(
+                "HTTP 401 from {image_url} (authentication required or session expired; run 'dmanga auth <site>')"
+            ),
+        });
+    }
+    if status == StatusCode::FORBIDDEN {
+        return Err(DmangaError::Rpc {
+            code: i32::from(status.as_u16()),
+            kind: "FORBIDDEN".to_string(),
+            message: format!(
+                "HTTP 403 from {image_url} (access denied or session expired; try 'dmanga auth <site>')"
+            ),
         });
     }
 
@@ -163,6 +187,13 @@ pub(super) async fn fetch_via_provider_bytes<P: ExtensionProvider>(
     provider.fetch_image(source_id, page, part_path).await?;
     let bytes = tokio::fs::read(part_path).await?;
     Ok(bytes)
+}
+
+pub(super) fn is_non_retryable_error(err: &DmangaError) -> bool {
+    matches!(
+        err,
+        DmangaError::Rpc { kind, .. } if kind == "NOT_FOUND" || kind == "UNAUTHORIZED"
+    )
 }
 
 pub(super) async fn find_existing_image(chapter_dir: &Path, stem: &str) -> Option<PathBuf> {

@@ -24,7 +24,52 @@ import java.util.concurrent.TimeUnit
 /**
  * Standardized HTTP error exception expected by extensionLib 1.6.
  */
-class HttpException(val code: Int) : IllegalStateException("HTTP error $code")
+class HttpException(val code: Int) : IllegalStateException(formatHttpError(code)) {
+    companion object {
+        private fun formatHttpError(code: Int): String = when (code) {
+            401 -> "HTTP 401: authentication required or session expired (try 'dmanga auth <site>')"
+            403 -> "HTTP 403: access forbidden or session expired (try 'dmanga auth <site>')"
+            404 -> "HTTP 404: resource not found"
+            429 -> "HTTP 429: rate limited by upstream server"
+            500, 502, 503, 504 -> "HTTP $code: upstream server error"
+            else -> "HTTP error $code"
+        }
+    }
+}
+
+/**
+ * Retries HTTP 429 (Too Many Requests) responses in OkHttp using the server's `Retry-After`
+ * header (capped at 15 seconds) or short exponential backoff, up to 2 retries.
+ */
+class RateLimitRetryInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        var response = chain.proceed(request)
+        var attempt = 0
+        while (response.code == 429 && attempt < MAX_RETRIES) {
+            val retryAfterSecs = response.header("Retry-After")?.trim()?.toLongOrNull()
+            val delayMs = if (retryAfterSecs != null && retryAfterSecs > 0) {
+                (retryAfterSecs.coerceAtMost(15L)) * 1_000L
+            } else {
+                1_000L * (1L shl attempt)
+            }
+            response.close()
+            try {
+                Thread.sleep(delayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            attempt++
+            response = chain.proceed(request)
+        }
+        return response
+    }
+
+    companion object {
+        private const val MAX_RETRIES = 2
+    }
+}
 
 /**
  * Converts uncaught exceptions thrown by downstream OkHttp interceptors into [IOException].
@@ -225,6 +270,7 @@ class NetworkHelper(@Suppress("UNUSED_PARAMETER") context: Context) {
         .callTimeout(2, TimeUnit.MINUTES)
         .addInterceptor(UncaughtExceptionInterceptor())
         .addInterceptor(UserAgentInterceptor(DEFAULT_USER_AGENT))
+        .addInterceptor(RateLimitRetryInterceptor())
         .addInterceptor(cloudflareInterceptor)
         .build()
 

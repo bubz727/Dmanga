@@ -12,7 +12,7 @@ use crate::cdp::cookies::CookieStore;
 use crate::downloader::export::{ImageFormat, OutputFormat, chapter_output_path, package_chapter};
 use crate::downloader::fetch::{
     MAX_PAGE_RETRIES, fetch_and_save_page, fetch_direct_bytes, fetch_via_provider_bytes,
-    find_existing_image,
+    find_existing_image, is_non_retryable_error,
 };
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
@@ -128,7 +128,7 @@ impl Downloader {
                     }
                 }
                 Err(e) => {
-                    if attempt + 1 == MAX_PAGE_RETRIES {
+                    if is_non_retryable_error(&e) || attempt + 1 == MAX_PAGE_RETRIES {
                         return Err(e);
                     }
                 }

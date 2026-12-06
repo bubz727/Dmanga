@@ -3,7 +3,7 @@ mod fetch;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
@@ -19,6 +19,8 @@ use crate::model::Page;
 use crate::provider::ExtensionProvider;
 use crate::utils::image::detect_image_extension;
 use crate::utils::naming::format_page_stem;
+
+static READER_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Configuration for downloading a chapter's pages.
 #[derive(Debug, Clone)]
@@ -87,9 +89,11 @@ impl Downloader {
         let image_url = page.image_url.as_deref().unwrap_or(&page.url);
         let can_direct = !page.requires_provider_fetch
             && (image_url.starts_with("http://") || image_url.starts_with("https://"));
+        let seq = READER_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp_name = format!(
-            "dmanga-reader-{}-{}-{}.part",
+            "dmanga-reader-{}-{}-{}-{}.part",
             std::process::id(),
+            seq,
             page.index,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

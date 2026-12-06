@@ -147,9 +147,11 @@ fn open_selected_chapter_in_reader(app: &mut AppState, worker: &TuiWorker) {
     let config = ReaderSessionConfig {
         source_id: detail.source.id.clone(),
         source_name: format!("{} ({})", detail.source.name, detail.source.lang),
+        source_base_url: detail.source.base_url.clone(),
         manga: detail.manga.clone(),
         chapters: detail.chapters.clone(),
         initial_chapter_idx: detail.selected_chapter_idx,
+        start_in_reader: true,
         local_manga_dir: Some(manga_dir),
     };
     worker.open_reader(config);

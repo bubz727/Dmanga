@@ -196,6 +196,7 @@ async fn soak_reader_server_handles_concurrent_chapter_navigation_and_clean_shut
         ReaderSessionConfig {
             source_id: "soak-src".into(),
             source_name: "SoakSource".into(),
+            source_base_url: "https://example.com".into(),
             manga: Manga {
                 url: "/soak".into(),
                 title: "Soak Manga".into(),
@@ -209,6 +210,7 @@ async fn soak_reader_server_handles_concurrent_chapter_navigation_and_clean_shut
             },
             chapters,
             initial_chapter_idx: 4,
+            start_in_reader: true,
             local_manga_dir: None,
         },
         provider,

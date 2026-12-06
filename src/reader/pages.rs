@@ -141,6 +141,67 @@ pub(super) async fn load_page_image<P: ExtensionProvider>(
     Ok(cached)
 }
 
+pub(super) async fn load_cover_image<P: ExtensionProvider>(
+    state: &ReaderState<P>,
+) -> Result<CachedImage> {
+    if let Some(hit) = state.cover_cache.read().await.clone() {
+        return Ok(hit);
+    }
+
+    let raw_thumb = state
+        .manga
+        .thumbnail_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| DmangaError::Reader("manga has no cover thumbnail URL".to_string()))?;
+
+    let resolved_thumb = if raw_thumb.starts_with("http://") || raw_thumb.starts_with("https://") {
+        raw_thumb.to_string()
+    } else if raw_thumb.starts_with("//") {
+        format!("https:{raw_thumb}")
+    } else if !state.source_base_url.trim().is_empty() {
+        format!(
+            "{}/{}",
+            state.source_base_url.trim_end_matches('/'),
+            raw_thumb.trim_start_matches('/')
+        )
+    } else {
+        raw_thumb.to_string()
+    };
+
+    let mut headers = HashMap::new();
+    if !state.source_base_url.trim().is_empty() {
+        headers.insert(
+            "Referer".to_string(),
+            format!("{}/", state.source_base_url.trim_end_matches('/')),
+        );
+    }
+    headers.insert(
+        "Accept".to_string(),
+        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8".to_string(),
+    );
+
+    let cover_page = Page {
+        index: 0,
+        url: resolved_thumb.clone(),
+        image_url: Some(resolved_thumb),
+        headers,
+        requires_provider_fetch: false,
+    };
+
+    let (bytes, ext) = state
+        .downloader
+        .fetch_page_bytes(state.provider.as_ref(), &state.source_id, &cover_page)
+        .await?;
+    let cached = CachedImage {
+        bytes: Arc::new(bytes),
+        content_type: ext_to_mime(ext),
+    };
+    *state.cover_cache.write().await = Some(cached.clone());
+    Ok(cached)
+}
+
 pub(super) async fn prefetch_chapter<P: ExtensionProvider>(
     state: Arc<ReaderState<P>>,
     ch_idx: usize,

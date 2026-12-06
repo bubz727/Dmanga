@@ -172,14 +172,17 @@ async fn launch_reader_session_at(
     let downloader = Arc::new(Downloader::new(cookies)?);
     let chapter_label = chapters[initial_idx].name.clone();
 
+    let start_in_reader = explicit_idx.is_some() || chapter_num.is_some();
     let spinner = Spinner::start("Starting local reader server...");
     let handle = start_reader_server(
         ReaderSessionConfig {
             source_id: source.id.clone(),
             source_name: format!("{} ({})", source.name, source.lang),
+            source_base_url: source.base_url.clone(),
             manga: details.clone(),
             chapters,
             initial_chapter_idx: initial_idx,
+            start_in_reader,
             local_manga_dir,
         },
         Arc::clone(&provider),

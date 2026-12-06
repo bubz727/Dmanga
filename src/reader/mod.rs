@@ -52,11 +52,15 @@ impl Drop for ReaderHandle {
 pub struct ReaderSessionConfig {
     pub source_id: String,
     pub source_name: String,
+    /// Base URL of the manga source (used as `Referer` and for resolving relative cover URLs).
+    pub source_base_url: String,
     pub manga: Manga,
     /// Chapters in the order returned by the extension (typically newest-first).
     pub chapters: Vec<Chapter>,
     /// Index into `chapters` for the initially opened chapter.
     pub initial_chapter_idx: usize,
+    /// When true, opens directly on the chapter reader; when false, opens the series detail page.
+    pub start_in_reader: bool,
     /// Optional manga download folder to serve already-downloaded chapters directly from disk.
     pub local_manga_dir: Option<PathBuf>,
 }
@@ -65,15 +69,18 @@ struct ReaderState<P: ExtensionProvider> {
     token: String,
     source_id: String,
     source_name: String,
+    source_base_url: String,
     manga: Manga,
     /// Chapters normalized to reading order (oldest -> newest) so `idx + 1` is always Next Chapter.
     chapters: Vec<Chapter>,
     initial_chapter_idx: usize,
+    start_in_reader: bool,
     local_manga_dir: Option<PathBuf>,
     provider: Arc<P>,
     downloader: Arc<Downloader>,
     pages_cache: RwLock<HashMap<usize, ChapterPagesSource>>,
     image_cache: Mutex<ImageCache>,
+    cover_cache: RwLock<Option<pages::CachedImage>>,
 }
 
 /// Starts a lightweight localhost HTTP server for the built-in chapter reader.
@@ -103,14 +110,17 @@ where
         token,
         source_id: config.source_id,
         source_name: config.source_name,
+        source_base_url: config.source_base_url,
         manga: config.manga,
         chapters,
         initial_chapter_idx,
+        start_in_reader: config.start_in_reader,
         local_manga_dir: config.local_manga_dir,
         provider,
         downloader,
         pages_cache: RwLock::new(HashMap::new()),
         image_cache: Mutex::new(ImageCache::new()),
+        cover_cache: RwLock::new(None),
     });
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -305,12 +315,14 @@ mod tests {
             ReaderSessionConfig {
                 source_id: "src-1".into(),
                 source_name: "DemoSource".into(),
+                source_base_url: "https://example.com".into(),
                 manga: dummy_manga("Test Manhwa"),
                 chapters: vec![
                     dummy_chapter("/ch2", "Chapter 2", 2.0),
                     dummy_chapter("/ch1", "Chapter 1", 1.0),
                 ],
                 initial_chapter_idx: 1,
+                start_in_reader: true,
                 local_manga_dir: None,
             },
             provider,

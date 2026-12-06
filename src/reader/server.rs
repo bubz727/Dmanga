@@ -8,10 +8,12 @@ use tokio::net::TcpStream;
 use crate::provider::ExtensionProvider;
 use crate::reader::ReaderState;
 use crate::reader::pages::{
-    ChapterPagesSource, load_chapter_pages, load_page_image, prefetch_chapter,
+    ChapterPagesSource, load_chapter_pages, load_cover_image, load_page_image, prefetch_chapter,
 };
 
-const READER_HTML: &str = include_str!("assets/reader.html");
+const READER_HTML: &str = include_str!("assets/index.html");
+const READER_CSS: &str = include_str!("assets/style.css");
+const READER_JS: &str = include_str!("assets/app.js");
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const HTTP_READ_TIMEOUT_SECS: u64 = 10;
 
@@ -19,6 +21,14 @@ const HTTP_READ_TIMEOUT_SECS: u64 = 10;
 struct SessionResponse<'a> {
     manga_title: &'a str,
     source_name: &'a str,
+    author: Option<&'a str>,
+    artist: Option<&'a str>,
+    status: String,
+    genres: &'a [String],
+    description: Option<&'a str>,
+    has_cover: bool,
+    cover_url: Option<String>,
+    start_in_reader: bool,
     initial_chapter_idx: usize,
     chapters: Vec<ChapterSummary<'a>>,
 }
@@ -29,6 +39,7 @@ struct ChapterSummary<'a> {
     name: &'a str,
     chapter_number: f32,
     scanlator: Option<&'a str>,
+    date_upload: i64,
 }
 
 #[derive(Serialize)]
@@ -60,6 +71,33 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
         return Ok(());
     };
 
+    // Static read-only UI assets carry no user data and can be served directly.
+    if req.method == "GET" {
+        match req.path.as_str() {
+            "/assets/style.css" => {
+                return write_response(
+                    &mut stream,
+                    "200 OK",
+                    "text/css; charset=utf-8",
+                    READER_CSS.as_bytes(),
+                    Some("no-store"),
+                )
+                .await;
+            }
+            "/assets/app.js" => {
+                return write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    READER_JS.as_bytes(),
+                    Some("no-store"),
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+
     if req.token.as_deref() != Some(state.token.as_str()) {
         return write_response(
             &mut stream,
@@ -86,6 +124,38 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
             let payload = SessionResponse {
                 manga_title: &state.manga.title,
                 source_name: &state.source_name,
+                author: state.manga.author.as_deref(),
+                artist: state.manga.artist.as_deref(),
+                status: state.manga.status.to_string(),
+                genres: &state.manga.genres,
+                description: state.manga.description.as_deref(),
+                has_cover: state
+                    .manga
+                    .thumbnail_url
+                    .as_deref()
+                    .is_some_and(|u| !u.trim().is_empty()),
+                cover_url: state
+                    .manga
+                    .thumbnail_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
+                    .map(|u| {
+                        if u.starts_with("http://") || u.starts_with("https://") {
+                            u.to_string()
+                        } else if u.starts_with("//") {
+                            format!("https:{u}")
+                        } else if !state.source_base_url.trim().is_empty() {
+                            format!(
+                                "{}/{}",
+                                state.source_base_url.trim_end_matches('/'),
+                                u.trim_start_matches('/')
+                            )
+                        } else {
+                            u.to_string()
+                        }
+                    }),
+                start_in_reader: state.start_in_reader,
                 initial_chapter_idx: state.initial_chapter_idx,
                 chapters: state
                     .chapters
@@ -96,6 +166,7 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
                         name: &ch.name,
                         chapter_number: ch.number,
                         scanlator: ch.scanlator.as_deref(),
+                        date_upload: ch.date_upload,
                     })
                     .collect(),
             };
@@ -109,6 +180,26 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
             )
             .await
         }
+        ("GET", "/api/cover") => match load_cover_image(&state).await {
+            Ok(cached) => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    cached.content_type,
+                    &cached.bytes,
+                    Some("private, max-age=3600"),
+                )
+                .await
+            }
+            Err(e) => {
+                write_json_error(
+                    &mut stream,
+                    "404 Not Found",
+                    &format!("cover unavailable: {e}"),
+                )
+                .await
+            }
+        },
         ("GET", path) if path.starts_with("/api/chapter/") => {
             handle_chapter_get(&mut stream, &state, path).await
         }

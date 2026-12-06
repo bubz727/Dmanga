@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0c0d">
+  <title>Dmanga</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <!-- Custom Mono Edge Scrollbar -->
+  <div id="customScrollbar" class="custom-scrollbar hidden" aria-hidden="true">
+    <div id="customScrollThumb" class="custom-scroll-thumb"></div>
+  </div>
+
+  <!-- View 1: Series Detail & Chapter List (Manga Ink Mono) -->
+  <section id="seriesView" class="view hidden">
+    <main class="page-container">
+      <!-- Series Detail Card -->
+      <section class="card hero-card">
+        <div class="card-header">
+          <div class="card-header-left">
+            <svg class="mdi" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3V18H12V3H9M12 5L16 18L19 17L15 4L12 5M5 5V18H8V5H5M3 19V21H21V19H3Z"/></svg>
+            <span id="seriesSourceBadge">Series Details</span>
+          </div>
+          <span id="seriesChapterCount" class="card-header-meta">0 chapters</span>
+        </div>
+        <div class="hero-body">
+          <div class="cover-wrap">
+            <img id="seriesCover" class="cover-img hidden" width="180" height="270" alt="Cover">
+            <div id="seriesCoverPlaceholder" class="cover-placeholder">
+              <svg class="mdi mdi-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5V17.59L17.41 14L14.83 16.59L11.41 13.17L10 14.59L14.83 19.41L17.41 16.83L20.59 20H5V5H21M3 3V21H21V19H22.73L2.73 0L1.46 1.27L3 2.82V3Z"/></svg>
+              <span>NO COVER</span>
+            </div>
+          </div>
+
+          <div class="hero-meta">
+            <div class="meta-topline">
+              <span id="seriesStatus" class="badge badge-positive">UNKNOWN</span>
+              <div id="seriesCredits" class="credits"></div>
+            </div>
+            <h1 id="seriesTitle" class="series-title">Loading...</h1>
+            <div id="seriesGenres" class="genres"></div>
+            <p id="seriesSynopsis" class="synopsis"></p>
+            <div class="hero-cta">
+              <button id="btnContinueReading" class="btn btn-primary" type="button">
+                <span id="continueLabel">Start Reading</span>
+                <svg class="mdi mdi-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4,11V13H16L10.5,18.5L11.92,19.92L19.84,12L11.92,4.08L10.5,5.5L16,11H4Z"/></svg>
+              </button>
+              <button id="btnReadFirst" class="btn" type="button">First Chapter</button>
+              <button id="btnReadLatest" class="btn" type="button">Latest Chapter</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Chapter List Card -->
+      <section class="card chapters-card">
+        <div class="card-header">
+          <div class="card-header-left">
+            <svg class="mdi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3,4H21V8H3V4M3,10H21V14H3V10M3,16H21V20H3V16Z"/></svg>
+            <span>Chapters</span>
+            <span id="chapterFilterMeta" class="card-header-count"></span>
+          </div>
+          <div class="chapters-controls">
+            <div class="search-wrap">
+              <svg class="mdi mdi-sm search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z"/></svg>
+              <input
+                id="chapterSearch"
+                class="search-input"
+                type="search"
+                placeholder="Filter chapters..."
+                autocomplete="off"
+              >
+            </div>
+            <button id="btnSortChapters" class="btn" type="button">Newest First</button>
+          </div>
+        </div>
+        <div id="chapterList" class="chapter-list"></div>
+      </section>
+    </main>
+  </section>
+
+  <!-- View 2: Chapter Reader (Manga Ink Mono) -->
+  <section id="readerView" class="view hidden">
+    <header class="hud hud-top">
+      <div class="hud-group">
+        <button id="btnBackToSeries" class="btn" type="button" title="Back to Series Detail (Esc)">
+          <svg class="mdi mdi-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
+          <span>Series</span>
+        </button>
+        <div class="reader-titles">
+          <span id="readerMangaTitle" class="reader-manga-title">Manga</span>
+          <span id="readerChapterSubtitle" class="reader-chapter-subtitle">Chapter</span>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <button id="btnPrevCh" class="btn" type="button" title="Previous Chapter ([)">Prev</button>
+        <select id="chapterSelect" class="select" aria-label="Select Chapter"></select>
+        <button id="btnNextCh" class="btn" type="button" title="Next Chapter (])">Next</button>
+      </div>
+    </header>
+
+    <main id="readerStage" class="reader-stage">
+      <div id="readerStatus" class="reader-status">Loading chapter...</div>
+      <div id="pagesContainer" class="pages-container mode-strip"></div>
+      <div id="chapterFooterNav" class="chapter-footer-nav hidden">
+        <button id="btnFooterPrev" class="btn" type="button">Previous Chapter</button>
+        <button id="btnFooterSeries" class="btn" type="button">Series Page</button>
+        <button id="btnFooterNext" class="btn btn-primary" type="button">Next Chapter</button>
+      </div>
+    </main>
+
+    <footer class="hud hud-bottom">
+      <div id="scrubberRow" class="scrubber-row hidden">
+        <span id="scrubberStart" class="scrubber-label">1</span>
+        <div id="scrubberTrack" class="scrubber-track" role="slider" aria-label="Page scrubber">
+          <div id="scrubberBubble" class="scrubber-bubble hidden">1</div>
+          <div id="scrubberSegments" class="scrubber-segments"></div>
+        </div>
+        <span id="scrubberEnd" class="scrubber-label">0</span>
+      </div>
+
+      <div class="hud-bottom-controls">
+        <div class="hud-group">
+          <span id="pageCounter" class="page-counter">Page 0 / 0</span>
+          <span id="pageRemaining" class="page-remaining">0 left</span>
+          <span id="preparingStatus" class="preparing-status hidden">Preparing Image 0/0</span>
+        </div>
+
+        <div class="hud-group">
+          <select id="modeSelect" class="select" aria-label="Reading Mode">
+            <option value="strip">Long Strip</option>
+            <option value="single">Single Page</option>
+            <option value="double">Double Page</option>
+          </select>
+
+          <label id="widthSliderWrap" class="slider-wrap" title="Image Width">
+            <span>Width</span>
+            <input id="widthSlider" type="range" min="420" max="1400" step="20" value="840">
+            <span id="widthValue">840px</span>
+          </label>
+
+          <button id="btnGapToggle" class="btn" type="button" title="Toggle Page Gap">Gap: Off</button>
+          <button id="btnAutoScroll" class="btn" type="button" title="Auto Scroll (S)">Auto: Off</button>
+          <button id="btnFullscreen" class="btn" type="button" title="Toggle Fullscreen (F)">
+            <svg class="mdi mdi-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3,5V9H5V5H9V3H5A2,2 0 0,0 3,5M5,15H3V19A2,2 0 0,0 5,21H9V19H5V15M19,19H15V21H19A2,2 0 0,0 21,19V15H19V19M19,3H15V5H19V9H21V5A2,2 0 0,0 19,3Z"/></svg>
+            <span id="fullscreenLabel">Full (F)</span>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </section>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

@@ -92,3 +92,10 @@ dmanga uninstall
 ```
 
 ---
+
+## Acknowledgments
+
+Special thanks to the **Keiyoushi** team and community for maintaining the open manga extension ecosystem:
+
+- [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source) — Open-source extension implementations and `extensionLib` ecosystem
+

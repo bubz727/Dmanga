@@ -10,20 +10,31 @@ use crate::error::{DmangaError, Result};
 /// browser tabs or address chrome. Falls back to the OS default browser if no Chromium binary is
 /// detected.
 pub fn open_reader_window(url: &str) -> Result<String> {
+    open_reader_window_with_options(url, false)
+}
+
+/// Launches the local chapter reader URL in a minimal, chromeless application window,
+/// optionally starting directly in native fullscreen mode (`--start-fullscreen`).
+pub fn open_reader_window_with_options(url: &str, fullscreen: bool) -> Result<String> {
     if let Some(browser) = discover_chromium_browser() {
         let mut cmd = Command::new(&browser);
         cmd.arg(format!("--app={url}"))
-            .arg("--window-size=1100,900")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if fullscreen {
+            cmd.arg("--start-fullscreen");
+        } else {
+            cmd.arg("--window-size=1100,900");
+        }
 
         if cmd.spawn().is_ok() {
             let name = browser
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("chromium");
-            return Ok(format!("Opened reader app ({name})"));
+            let suffix = if fullscreen { " [fullscreen]" } else { "" };
+            return Ok(format!("Opened reader app ({name}){suffix}"));
         }
     }
 

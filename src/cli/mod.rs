@@ -22,6 +22,7 @@ Examples:
   dmanga info <url>                      Show manga details and chapter preview
   dmanga download <url> --latest 5       Download the latest 5 chapters
   dmanga read <url> --chapter 1          Open chapter 1 in the built-in reader
+  dmanga go \"one piece\" --chapter 101    Search by title and open directly in fullscreen
   dmanga config show                     Inspect saved configuration settings
   dmanga update --check                  Check for a newer Dmanga release
   dmanga doctor                          Check JRE, sidecar, catalog, and browser health
@@ -65,6 +66,15 @@ Examples:
   dmanga read <url> --chapter 12 -l en
   dmanga read <url> --chapter 1 -o ./downloads";
 
+const GO_AFTER_HELP: &str = "\
+Examples:
+  dmanga go \"one piece\" --chapter 101
+  dmanga go \"frieren\" -c 1 -e mangadex -l en
+  dmanga go \"chainsaw man\"
+
+Tip: Restrict and prioritize searched extensions with:
+  dmanga config set go-extensions mangadex,komikcast";
+
 const AUTH_AFTER_HELP: &str = "\
 Examples:
   dmanga auth https://example.com
@@ -78,6 +88,7 @@ Examples:
   dmanga config get output-format
   dmanga config set output-format cbz
   dmanga config set theme mono
+  dmanga config set go-extensions mangadex,komikcast
   dmanga config themes
   dmanga config new-theme \"My Theme\"
   dmanga config reset
@@ -239,6 +250,30 @@ pub enum Command {
         lang: Option<String>,
 
         /// Local downloads directory to serve already-downloaded chapters from disk
+        #[arg(short = 'o', long, value_name = "DIR")]
+        output: Option<PathBuf>,
+    },
+
+    /// Quickly find a manga by title and open a chapter directly in fullscreen
+    #[command(after_help = GO_AFTER_HELP)]
+    Go {
+        /// Manga title query (matches titles containing this exact phrase)
+        #[arg(value_name = "QUERY")]
+        query: String,
+
+        /// Chapter number to open (defaults to the first chapter)
+        #[arg(short = 'c', long, value_name = "NUM")]
+        chapter: Option<f32>,
+
+        /// Extension name or package ID (omit to use configured go-extensions or all installed)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
+        extension: Option<String>,
+
+        /// Preferred source language code (e.g. en, ja, id)
+        #[arg(short = 'l', long, value_name = "LANG")]
+        lang: Option<String>,
+
+        /// Local downloads directory override (defaults to saved config)
         #[arg(short = 'o', long, value_name = "DIR")]
         output: Option<PathBuf>,
     },
@@ -492,6 +527,24 @@ pub async fn run() -> Result<()> {
                 cli.runner_jar.as_deref(),
                 &url,
                 chapter,
+                lang.as_deref(),
+                output.as_deref(),
+            )
+            .await
+        }
+        Some(Command::Go {
+            query,
+            chapter,
+            extension,
+            lang,
+            output,
+        }) => {
+            commands::manga::read::handle_go(
+                &store,
+                cli.runner_jar.as_deref(),
+                &query,
+                chapter,
+                extension.as_deref(),
                 lang.as_deref(),
                 output.as_deref(),
             )

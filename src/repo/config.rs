@@ -34,6 +34,9 @@ pub struct AppConfig {
     pub auto_update_extensions: bool,
     /// When true, Dmanga checks and applies newer releases automatically in the background.
     pub auto_update_dmanga: bool,
+    /// Ordered allowlist of extension names or package IDs searched by `dmanga go`.
+    /// When empty, all locally installed extensions are searched.
+    pub go_extensions: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -51,6 +54,7 @@ impl Default for AppConfig {
             output_format: OutputFormat::Folder,
             auto_update_extensions: false,
             auto_update_dmanga: false,
+            go_extensions: Vec::new(),
         }
     }
 }
@@ -64,6 +68,15 @@ impl AppConfig {
         if self.output_dir.as_os_str().is_empty() {
             self.output_dir = PathBuf::from("downloads");
         }
+        let mut seen = std::collections::HashSet::new();
+        self.go_extensions = self
+            .go_extensions
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .filter(|s| seen.insert(s.to_ascii_lowercase()))
+            .map(ToString::to_string)
+            .collect();
     }
 
     /// Loads configuration from `path`, returning defaults when the file does not exist or is invalid.
@@ -107,6 +120,11 @@ mod tests {
             output_format: OutputFormat::Cbz,
             auto_update_extensions: true,
             auto_update_dmanga: true,
+            go_extensions: vec![
+                " mangadex ".to_string(),
+                "komikcast".to_string(),
+                "MangaDex".to_string(),
+            ],
         };
         cfg.save(&path).await.expect("save");
 

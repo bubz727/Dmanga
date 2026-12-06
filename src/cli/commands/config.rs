@@ -112,6 +112,7 @@ fn config_rows(cfg: &AppConfig) -> Vec<Vec<String>> {
             cfg.auto_update_extensions.to_string(),
         ),
         row("auto-update-dmanga", cfg.auto_update_dmanga.to_string()),
+        row("go-extensions", format_go_extensions(&cfg.go_extensions)),
     ]
 }
 
@@ -139,6 +140,7 @@ fn get_value(cfg: &AppConfig, key: &str) -> Result<String> {
         "defaultlang" => Ok(cfg.default_lang.clone()),
         "autoupdateextensions" => Ok(cfg.auto_update_extensions.to_string()),
         "autoupdatedmanga" => Ok(cfg.auto_update_dmanga.to_string()),
+        "goextensions" => Ok(format_go_extensions(&cfg.go_extensions)),
         _ => bail!(
             "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
         ),
@@ -251,9 +253,32 @@ fn set_value(
             cfg.auto_update_dmanga = b;
             Ok(("auto-update-dmanga", b.to_string()))
         }
+        "goextensions" => {
+            if val.is_empty() || val.eq_ignore_ascii_case("all") || val.eq_ignore_ascii_case("none")
+            {
+                cfg.go_extensions.clear();
+            } else {
+                cfg.go_extensions = val
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect();
+                cfg.normalize();
+            }
+            Ok(("go-extensions", format_go_extensions(&cfg.go_extensions)))
+        }
         _ => bail!(
             "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
         ),
+    }
+}
+
+fn format_go_extensions(list: &[String]) -> String {
+    if list.is_empty() {
+        "all".to_string()
+    } else {
+        list.join(", ")
     }
 }
 

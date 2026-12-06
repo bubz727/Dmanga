@@ -60,7 +60,7 @@ pub fn handle_settings_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent
             let defaults = AppConfig::default();
             app.config = defaults.clone();
             app.output_root = defaults.output_dir.clone();
-            app.theme_idx = theme::index_by_name(&defaults.theme);
+            app.theme_idx = theme::index_by_name(&app.themes, &defaults.theme);
             app.ext_lang_idx = 0;
             worker.set_max_concurrent_chapters(defaults.max_concurrent_chapters);
             worker.save_config(app.config.clone());
@@ -136,9 +136,9 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, id: SettingId, forward
     match id {
         SettingId::Theme => {
             let next = if forward {
-                theme::next_index(app.theme_idx)
+                theme::next_index(app.theme_idx, app.themes.len())
             } else {
-                theme::prev_index(app.theme_idx)
+                theme::prev_index(app.theme_idx, app.themes.len())
             };
             app.set_theme_idx(next);
             worker.save_config(app.config.clone());

@@ -11,7 +11,7 @@ use crate::model::{FilterItem, Manga, SourceInfo};
 use crate::repo::catalog::ExtensionEntry;
 use crate::repo::config::AppConfig;
 use crate::repo::registry::InstalledExtension;
-use crate::tui::theme::{self, THEMES, Theme};
+use crate::tui::theme::{self, Theme};
 
 /// Root state container for the Dmanga interactive TUI.
 pub struct AppState {
@@ -19,7 +19,9 @@ pub struct AppState {
     pub input_mode: InputMode,
     pub status_line: String,
     pub busy: bool,
-    /// Index into [THEMES]; cycled with the `t` key.
+    /// Loaded built-in and custom user themes; cycled with the `t` key.
+    pub themes: Vec<Theme>,
+    /// Index into `themes`.
     pub theme_idx: usize,
     /// Animation clock origin for spinners and shimmer bars.
     started: Instant,
@@ -71,8 +73,18 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(config: AppConfig, config_path: PathBuf, output_override: Option<PathBuf>) -> Self {
-        let theme_idx = theme::index_by_name(&config.theme);
+    pub fn new(
+        config: AppConfig,
+        config_path: PathBuf,
+        themes: Vec<Theme>,
+        output_override: Option<PathBuf>,
+    ) -> Self {
+        let themes = if themes.is_empty() {
+            theme::builtin_themes()
+        } else {
+            themes
+        };
+        let theme_idx = theme::index_by_name(&themes, &config.theme);
         let ext_lang_idx = LANG_FILTERS
             .iter()
             .position(|l| l.eq_ignore_ascii_case(&config.default_lang))
@@ -83,6 +95,7 @@ impl AppState {
             input_mode: InputMode::Normal,
             status_line: "Loading extension catalog...".to_string(),
             busy: true,
+            themes,
             theme_idx,
             started: Instant::now(),
 
@@ -130,17 +143,18 @@ impl AppState {
     }
 
     pub fn theme(&self) -> Theme {
-        THEMES[self.theme_idx % THEMES.len()]
+        self.themes[self.theme_idx % self.themes.len()].clone()
     }
 
     pub fn cycle_theme(&mut self) {
-        self.set_theme_idx(theme::next_index(self.theme_idx));
+        self.set_theme_idx(theme::next_index(self.theme_idx, self.themes.len()));
     }
 
     pub fn set_theme_idx(&mut self, idx: usize) {
-        self.theme_idx = idx % THEMES.len();
-        self.config.theme = self.theme().name.to_string();
-        self.status_line = format!("Theme: {}", self.theme().name);
+        self.theme_idx = idx % self.themes.len();
+        let name = self.themes[self.theme_idx].name.clone();
+        self.config.theme = name.clone();
+        self.status_line = format!("Theme: {name}");
     }
 
     /// Milliseconds since startup, driving all frame-based animations.

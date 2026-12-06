@@ -7,11 +7,14 @@ use crate::cli::ui::table::print_table;
 use crate::downloader::export::{ImageFormat, OutputFormat};
 use crate::repo::ExtensionStore;
 use crate::repo::config::AppConfig;
-use crate::tui::theme::THEMES;
+use crate::repo::paths::write_atomic;
+use crate::tui::theme::{Theme, builtin_themes, load_all_themes, starter_theme_template};
+use crate::utils::naming::sanitize_path_component;
 
 /// Manages persistent Dmanga settings stored in `<data_dir>/config.json`.
 pub async fn handle(store: &ExtensionStore, action: Option<ConfigAction>) -> Result<()> {
     let config_path = store.paths().config_json();
+    let themes_dir = store.paths().themes_dir();
 
     match action.unwrap_or(ConfigAction::Show) {
         ConfigAction::Show => {
@@ -28,7 +31,8 @@ pub async fn handle(store: &ExtensionStore, action: Option<ConfigAction>) -> Res
         }
         ConfigAction::Set { key, value } => {
             let mut cfg = AppConfig::load(&config_path).await;
-            let (canonical_key, normalized_val) = set_value(&mut cfg, &key, &value)?;
+            let themes = load_all_themes(&themes_dir);
+            let (canonical_key, normalized_val) = set_value(&mut cfg, &themes, &key, &value)?;
             cfg.save(&config_path).await?;
             println!("{canonical_key} = {normalized_val}");
             Ok(())
@@ -41,6 +45,48 @@ pub async fn handle(store: &ExtensionStore, action: Option<ConfigAction>) -> Res
         }
         ConfigAction::Path => {
             println!("{}", config_path.display());
+            Ok(())
+        }
+        ConfigAction::Themes => {
+            let cfg = AppConfig::load(&config_path).await;
+            let builtins = builtin_themes();
+            let all = load_all_themes(&themes_dir);
+            let rows: Vec<Vec<String>> = all
+                .iter()
+                .map(|t| {
+                    let kind = if builtins.iter().any(|b| b.name.eq_ignore_ascii_case(&t.name)) {
+                        "built-in"
+                    } else {
+                        "custom"
+                    };
+                    let active = if t.name.eq_ignore_ascii_case(&cfg.theme) {
+                        "active"
+                    } else {
+                        ""
+                    };
+                    vec![t.name.clone(), kind.to_string(), active.to_string()]
+                })
+                .collect();
+            print_table(&["Theme", "Source", "Status"], &rows);
+            println!("\nCustom themes folder: {}", themes_dir.display());
+            Ok(())
+        }
+        ConfigAction::NewTheme { name } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                bail!("theme name cannot be empty");
+            }
+            tokio::fs::create_dir_all(&themes_dir).await?;
+            let slug = sanitize_path_component(trimmed)
+                .to_ascii_lowercase()
+                .replace(' ', "-");
+            let file_path = themes_dir.join(format!("{slug}.json"));
+            let template = starter_theme_template(trimmed);
+            let bytes = serde_json::to_vec_pretty(&template)?;
+            write_atomic(&file_path, &bytes).await?;
+            println!("Created custom theme template: {}", file_path.display());
+            println!("Edit the hex colors, then activate it with:");
+            println!("  dmanga config set theme \"{trimmed}\"");
             Ok(())
         }
     }
@@ -99,19 +145,24 @@ fn get_value(cfg: &AppConfig, key: &str) -> Result<String> {
     }
 }
 
-fn set_value(cfg: &mut AppConfig, key: &str, raw_value: &str) -> Result<(&'static str, String)> {
+fn set_value(
+    cfg: &mut AppConfig,
+    themes: &[Theme],
+    key: &str,
+    raw_value: &str,
+) -> Result<(&'static str, String)> {
     let val = raw_value.trim();
     match normalize_key(key).as_str() {
         "theme" => {
-            let matched = THEMES
+            let matched = themes
                 .iter()
                 .find(|t| t.name.eq_ignore_ascii_case(val))
-                .map(|t| t.name);
+                .map(|t| t.name.clone());
             let Some(canonical) = matched else {
-                let names: Vec<&str> = THEMES.iter().map(|t| t.name).collect();
+                let names: Vec<&str> = themes.iter().map(|t| t.name.as_str()).collect();
                 bail!("unknown theme '{val}'; valid themes: {}", names.join(", "));
             };
-            cfg.theme = canonical.to_string();
+            cfg.theme = canonical;
             Ok(("theme", cfg.theme.clone()))
         }
         "outputdir" => {
@@ -240,26 +291,29 @@ mod tests {
     #[test]
     fn sets_and_gets_values_with_flexible_key_casing() {
         let mut cfg = AppConfig::default();
+        let themes = builtin_themes();
 
-        let (k, v) = set_value(&mut cfg, "outputFormat", "cbz").expect("outputFormat");
+        let (k, v) = set_value(&mut cfg, &themes, "outputFormat", "cbz").expect("outputFormat");
         assert_eq!((k, v.as_str()), ("output-format", "cbz"));
         assert_eq!(get_value(&cfg, "output-format").expect("get"), "cbz");
 
-        let (k, v) = set_value(&mut cfg, "image_format", "jpg").expect("image_format");
+        let (k, v) = set_value(&mut cfg, &themes, "image_format", "jpg").expect("image_format");
         assert_eq!((k, v.as_str()), ("image-format", "jpeg"));
 
-        let (k, v) = set_value(&mut cfg, "theme", "dracula").expect("theme");
-        assert_eq!((k, v.as_str()), ("theme", "Dracula"));
+        let (k, v) = set_value(&mut cfg, &themes, "theme", "mono").expect("theme");
+        assert_eq!((k, v.as_str()), ("theme", "Mono"));
 
-        let (k, v) = set_value(&mut cfg, "auto-update-extensions", "true").expect("auto ext");
+        let (k, v) =
+            set_value(&mut cfg, &themes, "auto-update-extensions", "true").expect("auto ext");
         assert_eq!((k, v.as_str()), ("auto-update-extensions", "true"));
         assert!(cfg.auto_update_extensions);
 
-        let (k, v) = set_value(&mut cfg, "autoUpdateDmanga", "on").expect("auto dmanga");
+        let (k, v) =
+            set_value(&mut cfg, &themes, "autoUpdateDmanga", "on").expect("auto dmanga");
         assert_eq!((k, v.as_str()), ("auto-update-dmanga", "true"));
         assert!(cfg.auto_update_dmanga);
 
-        assert!(set_value(&mut cfg, "concurrency", "99").is_err());
-        assert!(set_value(&mut cfg, "unknown-key", "x").is_err());
+        assert!(set_value(&mut cfg, &themes, "concurrency", "99").is_err());
+        assert!(set_value(&mut cfg, &themes, "unknown-key", "x").is_err());
     }
 }

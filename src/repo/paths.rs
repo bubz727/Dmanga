@@ -82,6 +82,10 @@ impl AppPaths {
         self.root.join("cookies")
     }
 
+    pub fn themes_dir(&self) -> PathBuf {
+        self.root.join("themes")
+    }
+
     pub fn config_json(&self) -> PathBuf {
         self.root.join("config.json")
     }
@@ -92,6 +96,7 @@ impl AppPaths {
         tokio::fs::create_dir_all(self.extensions_dir()).await?;
         tokio::fs::create_dir_all(self.prefs_dir()).await?;
         tokio::fs::create_dir_all(self.cookies_dir()).await?;
+        tokio::fs::create_dir_all(self.themes_dir()).await?;
         Ok(())
     }
 }

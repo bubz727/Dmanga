@@ -77,8 +77,9 @@ Examples:
   dmanga config show
   dmanga config get output-format
   dmanga config set output-format cbz
-  dmanga config set image-format webp
-  dmanga config set concurrency 12
+  dmanga config set theme mono
+  dmanga config themes
+  dmanga config new-theme \"My Theme\"
   dmanga config reset
   dmanga config path";
 
@@ -371,6 +372,16 @@ pub enum ConfigAction {
 
     /// Print the path to config.json
     Path,
+
+    /// List built-in and custom user themes
+    Themes,
+
+    /// Generate a starter custom theme JSON file in <data_dir>/themes/
+    NewTheme {
+        /// Display name for the custom theme
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
 }
 
 /// Applies plain (non-colored) formatting and omits the `Usage:` header across

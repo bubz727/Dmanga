@@ -39,7 +39,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "Nord".to_string(),
+            theme: "Mono".to_string(),
             output_dir: PathBuf::from("downloads"),
             concurrency: 10,
             max_concurrent_chapters: 2,

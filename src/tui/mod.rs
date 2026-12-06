@@ -80,6 +80,7 @@ pub async fn run(
     )?);
     let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
     let downloader = Arc::new(Downloader::new(cookies)?);
+    let themes = theme::load_all_themes(&store.paths().themes_dir());
     let store = Arc::new(store);
 
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -98,7 +99,7 @@ pub async fn run(
         worker.auto_update_dmanga();
     }
 
-    let mut app = AppState::new(config, config_path, output_override);
+    let mut app = AppState::new(config, config_path, themes, output_override);
     let mut guard = TerminalGuard::init()?;
 
     loop {

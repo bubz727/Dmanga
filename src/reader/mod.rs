@@ -1,8 +1,9 @@
 pub mod launch;
+mod download;
 mod pages;
 mod server;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,12 +11,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, RwLock, watch};
+use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 
 use crate::downloader::Downloader;
 use crate::error::{DmangaError, Result};
 use crate::model::{Chapter, Manga};
 use crate::provider::ExtensionProvider;
+use crate::reader::download::{ChapterDownloadStatus, detect_initial_downloads};
 use crate::reader::pages::{ChapterPagesSource, ImageCache};
 use crate::reader::server::handle_connection;
 use crate::utils::filter::effective_chapter_number;
@@ -81,6 +83,9 @@ struct ReaderState<P: ExtensionProvider> {
     pages_cache: RwLock<HashMap<usize, ChapterPagesSource>>,
     image_cache: Mutex<ImageCache>,
     cover_cache: RwLock<Option<pages::CachedImage>>,
+    downloads: RwLock<HashMap<usize, ChapterDownloadStatus>>,
+    download_semaphore: Arc<Semaphore>,
+    prefetch_inflight: Mutex<HashSet<usize>>,
 }
 
 /// Starts a lightweight localhost HTTP server for the built-in chapter reader.
@@ -106,6 +111,9 @@ where
     let addr = listener.local_addr()?;
     let url = format!("http://127.0.0.1:{}/?token={token}", addr.port());
 
+    let initial_downloads =
+        detect_initial_downloads(config.local_manga_dir.as_deref(), &chapters).await;
+
     let state = Arc::new(ReaderState {
         token,
         source_id: config.source_id,
@@ -121,6 +129,9 @@ where
         pages_cache: RwLock::new(HashMap::new()),
         image_cache: Mutex::new(ImageCache::new()),
         cover_cache: RwLock::new(None),
+        downloads: RwLock::new(initial_downloads),
+        download_semaphore: Arc::new(Semaphore::new(2)),
+        prefetch_inflight: Mutex::new(HashSet::new()),
     });
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -379,6 +390,83 @@ mod tests {
         );
         let body = img_resp.bytes().await.expect("image bytes");
         assert_eq!(body.as_ref(), png.as_slice());
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn reader_server_downloads_chapter_and_reports_status() {
+        let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        png.resize(32, 0x42);
+
+        let provider = Arc::new(StubProvider {
+            png_bytes: png.clone(),
+        });
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let manga_dir = tmp.path().join("Test Manhwa");
+        let cookies = Arc::new(CookieStore::load(tmp.path()).await.expect("cookie store"));
+        let downloader = Arc::new(Downloader::new(cookies).expect("downloader"));
+
+        let ch1 = dummy_chapter("/ch1", "Chapter 1", 1.0);
+        let expected_folder = crate::utils::naming::format_chapter_folder(&ch1);
+        let handle = start_reader_server(
+            ReaderSessionConfig {
+                source_id: "src-1".into(),
+                source_name: "DemoSource".into(),
+                source_base_url: "https://example.com".into(),
+                manga: dummy_manga("Test Manhwa"),
+                chapters: vec![ch1],
+                initial_chapter_idx: 0,
+                start_in_reader: false,
+                local_manga_dir: Some(manga_dir.clone()),
+            },
+            provider,
+            downloader,
+        )
+        .await
+        .expect("start reader server");
+
+        let client = reqwest::Client::new();
+        let (base, query) = handle.url().split_once('?').expect("token query");
+
+        let session: serde_json::Value = client
+            .get(format!("{base}api/session?{query}"))
+            .send()
+            .await
+            .expect("session")
+            .json()
+            .await
+            .expect("session json");
+        assert_eq!(session["downloads_enabled"], true);
+        assert_eq!(session["chapters"][0]["download"]["state"], "idle");
+
+        let trigger = client
+            .post(format!("{base}api/chapter/0/download?{query}"))
+            .send()
+            .await
+            .expect("trigger download");
+        assert_eq!(trigger.status(), reqwest::StatusCode::ACCEPTED);
+
+        let mut final_state = String::new();
+        for _ in 0..40 {
+            let snap: serde_json::Value = client
+                .get(format!("{base}api/downloads?{query}"))
+                .send()
+                .await
+                .expect("downloads poll")
+                .json()
+                .await
+                .expect("downloads json");
+            if let Some(st) = snap["downloads"]["0"]["state"].as_str() {
+                final_state = st.to_string();
+                if st == "downloaded" || st == "failed" {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(final_state, "downloaded");
+        assert!(manga_dir.join(expected_folder).join("001.png").is_file());
 
         handle.shutdown();
     }

@@ -2,6 +2,12 @@
   const params = new URLSearchParams(window.location.search);
   const TOKEN = params.get("token") || "";
 
+  const MAX_PRELOADED_IMAGES = 96;
+  const DL_ICON_SVG =
+    '<svg class="mdi mdi-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>';
+  const CHECK_ICON_SVG =
+    '<svg class="mdi mdi-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z"/></svg>';
+
   const state = {
     session: null,
     view: "series",
@@ -10,6 +16,10 @@
     chapterIdx: 0,
     pages: [],
     loadedPages: new Set(),
+    pagesCache: new Map(),
+    preloadedImages: new Map(),
+    downloads: new Map(),
+    downloadPollTimer: null,
     currentPage: 0,
     pendingStartAtEnd: false,
     mode: localStorage.getItem("dmanga.reader.mode") || "strip",
@@ -298,6 +308,192 @@
     requestAnimationFrame(updateCustomScrollbar);
   }
 
+  function getDownloadStatus(chIdx) {
+    return (
+      state.downloads.get(chIdx) || {
+        state: "idle",
+        done: 0,
+        total: 0,
+        failed: 0,
+        error: null,
+      }
+    );
+  }
+
+  function hasActiveDownloads() {
+    for (const status of state.downloads.values()) {
+      if (status.state === "queued" || status.state === "downloading") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function countSavedChapters() {
+    let saved = 0;
+    for (const status of state.downloads.values()) {
+      if (status.state === "downloaded") saved++;
+    }
+    return saved;
+  }
+
+  function updateChapterMetaLabel(visibleCount) {
+    const total = state.session ? state.session.chapters.length : 0;
+    const query = state.chapterFilter.trim();
+    const saved = countSavedChapters();
+    const base = query ? `${visibleCount} of ${total}` : `${total} total`;
+    el.chapterFilterMeta.textContent = saved > 0 ? `${base}  /  ${saved} saved` : base;
+  }
+
+  function renderDownloadControls(container, chIdx) {
+    container.innerHTML = "";
+    if (state.readChapters.has(chIdx)) {
+      const tag = document.createElement("span");
+      tag.className = "read-tag";
+      tag.textContent = "Read";
+      container.appendChild(tag);
+    }
+
+    if (!state.session || !state.session.downloads_enabled) {
+      return;
+    }
+
+    const dl = getDownloadStatus(chIdx);
+    if (dl.state === "downloaded") {
+      const badge = document.createElement("span");
+      badge.className = "dl-badge dl-saved";
+      badge.innerHTML = `${CHECK_ICON_SVG}<span>Saved</span>`;
+      container.appendChild(badge);
+    } else if (dl.state === "queued") {
+      const badge = document.createElement("span");
+      badge.className = "dl-badge dl-active";
+      badge.textContent = "Queued";
+      container.appendChild(badge);
+    } else if (dl.state === "downloading") {
+      const badge = document.createElement("span");
+      badge.className = "dl-badge dl-active";
+      badge.textContent = dl.total > 0 ? `Downloading ${dl.done}/${dl.total}` : "Downloading...";
+      container.appendChild(badge);
+    } else if (dl.state === "failed") {
+      const badge = document.createElement("span");
+      badge.className = "dl-badge dl-failed";
+      badge.textContent = "Failed";
+      if (dl.error) badge.title = dl.error;
+      container.appendChild(badge);
+
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-dl-sm";
+      retryBtn.innerHTML = `${DL_ICON_SVG}<span>Retry</span>`;
+      retryBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerChapterDownload(chIdx);
+      });
+      container.appendChild(retryBtn);
+    } else {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "btn btn-dl-sm";
+      dlBtn.title = "Download chapter";
+      dlBtn.innerHTML = `${DL_ICON_SVG}<span>Download</span>`;
+      dlBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerChapterDownload(chIdx);
+      });
+      container.appendChild(dlBtn);
+    }
+  }
+
+  function refreshVisibleDownloadBadges() {
+    if (state.view !== "series") return;
+    const rows = el.chapterList.querySelectorAll(".chapter-row[data-ch-idx]");
+    rows.forEach((row) => {
+      const idx = Number(row.dataset.chIdx);
+      const right = row.querySelector(".chapter-row-right");
+      if (!Number.isNaN(idx) && right) {
+        renderDownloadControls(right, idx);
+      }
+    });
+    updateChapterMetaLabel(rows.length);
+  }
+
+  function startDownloadPolling() {
+    if (state.downloadPollTimer !== null) return;
+    state.downloadPollTimer = window.setInterval(async () => {
+      try {
+        const resp = await fetch(apiUrl("/api/downloads"));
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const map = data.downloads || {};
+        for (const [k, v] of Object.entries(map)) {
+          const idx = Number(k);
+          if (!Number.isNaN(idx)) {
+            const prev = state.downloads.get(idx);
+            state.downloads.set(idx, v);
+            // If chapter just finished downloading, invalidate remote page cache so reader uses local files.
+            if (v.state === "downloaded" && (!prev || prev.state !== "downloaded")) {
+              state.pagesCache.delete(idx);
+            }
+          }
+        }
+        refreshVisibleDownloadBadges();
+        if (!hasActiveDownloads()) {
+          stopDownloadPolling();
+        }
+      } catch {
+        // Ignore transient poll errors.
+      }
+    }, 700);
+  }
+
+  function stopDownloadPolling() {
+    if (state.downloadPollTimer !== null) {
+      window.clearInterval(state.downloadPollTimer);
+      state.downloadPollTimer = null;
+    }
+  }
+
+  async function triggerChapterDownload(chIdx) {
+    state.downloads.set(chIdx, {
+      state: "queued",
+      done: 0,
+      total: 0,
+      failed: 0,
+      error: null,
+    });
+    refreshVisibleDownloadBadges();
+    startDownloadPolling();
+
+    try {
+      const resp = await fetch(apiUrl(`/api/chapter/${chIdx}/download`), { method: "POST" });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        state.downloads.set(chIdx, {
+          state: "failed",
+          done: 0,
+          total: 0,
+          failed: 0,
+          error: errBody.error || `HTTP ${resp.status}`,
+        });
+      } else {
+        const status = await resp.json();
+        state.downloads.set(chIdx, status);
+      }
+    } catch (err) {
+      state.downloads.set(chIdx, {
+        state: "failed",
+        done: 0,
+        total: 0,
+        failed: 0,
+        error: err.message,
+      });
+    }
+    refreshVisibleDownloadBadges();
+    if (!hasActiveDownloads()) {
+      stopDownloadPolling();
+    }
+  }
+
   function renderChapterList() {
     const s = state.session;
     if (!s) return;
@@ -315,9 +511,7 @@
     }
 
     el.btnSortChapters.textContent = state.sortNewestFirst ? "Newest First" : "Oldest First";
-    el.chapterFilterMeta.textContent = query
-      ? `${list.length} of ${s.chapters.length}`
-      : `${s.chapters.length} total`;
+    updateChapterMetaLabel(list.length);
 
     el.chapterList.innerHTML = "";
     if (list.length === 0) {
@@ -331,10 +525,18 @@
 
     const frag = document.createDocumentFragment();
     list.forEach((ch) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "chapter-row" + (state.readChapters.has(ch.index) ? " is-read" : "");
-      btn.addEventListener("click", () => navigateToReader(ch.index));
+      const row = document.createElement("div");
+      row.role = "button";
+      row.tabIndex = 0;
+      row.dataset.chIdx = String(ch.index);
+      row.className = "chapter-row" + (state.readChapters.has(ch.index) ? " is-read" : "");
+      row.addEventListener("click", () => navigateToReader(ch.index));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          navigateToReader(ch.index);
+        }
+      });
 
       const main = document.createElement("div");
       main.className = "chapter-row-main";
@@ -357,16 +559,11 @@
 
       const right = document.createElement("div");
       right.className = "chapter-row-right";
-      if (state.readChapters.has(ch.index)) {
-        const tag = document.createElement("span");
-        tag.className = "read-tag";
-        tag.textContent = "Read";
-        right.appendChild(tag);
-      }
+      renderDownloadControls(right, ch.index);
 
-      btn.appendChild(main);
-      btn.appendChild(right);
-      frag.appendChild(btn);
+      row.appendChild(main);
+      row.appendChild(right);
+      frag.appendChild(row);
     });
     el.chapterList.appendChild(frag);
     requestAnimationFrame(updateCustomScrollbar);
@@ -381,6 +578,92 @@
       opt.textContent = ch.name;
       el.chapterSelect.appendChild(opt);
     });
+  }
+
+  function preloadImageUrl(url, onLoaded) {
+    const existing = state.preloadedImages.get(url);
+    if (existing) {
+      if (existing.complete && existing.naturalWidth > 0) {
+        if (onLoaded) onLoaded();
+      } else if (onLoaded) {
+        existing.addEventListener("load", onLoaded, { once: true });
+      }
+      return;
+    }
+
+    if (state.preloadedImages.size >= MAX_PRELOADED_IMAGES) {
+      const oldestKey = state.preloadedImages.keys().next().value;
+      if (oldestKey !== undefined) {
+        state.preloadedImages.delete(oldestKey);
+      }
+    }
+
+    const img = new Image();
+    img.decoding = "async";
+    if (onLoaded) {
+      img.addEventListener("load", onLoaded, { once: true });
+    }
+    state.preloadedImages.set(url, img);
+    img.src = url;
+  }
+
+  function preloadCurrentChapterAhead(chIdx) {
+    if (state.chapterIdx !== chIdx || state.pages.length === 0) return;
+    const total = state.pages.length;
+    const start = Math.max(0, state.currentPage);
+    const lookahead = state.mode === "strip" ? 8 : 10;
+    const end = Math.min(total, start + lookahead);
+
+    for (let i = start; i < end; i++) {
+      const p = state.pages[i];
+      if (!p) continue;
+      preloadImageUrl(p.url, () => {
+        if (state.chapterIdx !== chIdx) return;
+        state.loadedPages.add(i);
+        updatePreparingStatus();
+      });
+    }
+  }
+
+  async function fetchChapterPagesData(idx) {
+    if (state.pagesCache.has(idx)) {
+      return state.pagesCache.get(idx);
+    }
+    const resp = await fetch(apiUrl(`/api/chapter/${idx}/pages`));
+    if (!resp.ok) {
+      const errBody = await resp.json().catch(() => ({}));
+      throw new Error(errBody.error || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    state.pagesCache.set(idx, data);
+    return data;
+  }
+
+  async function prefetchUpcomingChapters(baseIdx) {
+    const s = state.session;
+    if (!s) return;
+
+    // Warm next two chapters in order: page metadata into client cache + initial images into browser cache.
+    const targets = [
+      { idx: baseIdx + 1, imageCount: 8 },
+      { idx: baseIdx + 2, imageCount: 4 },
+    ];
+
+    for (const target of targets) {
+      if (target.idx >= s.chapters.length) break;
+      if (state.chapterIdx !== baseIdx || state.view !== "reader") return;
+      try {
+        const data = await fetchChapterPagesData(target.idx);
+        const pages = data.pages || [];
+        const limit = Math.min(pages.length, target.imageCount);
+        for (let i = 0; i < limit; i++) {
+          if (state.chapterIdx !== baseIdx || state.view !== "reader") return;
+          preloadImageUrl(pages[i].url);
+        }
+      } catch {
+        // Ignore background prefetch errors.
+      }
+    }
   }
 
   async function loadChapter(idx) {
@@ -407,24 +690,24 @@
     el.btnFooterPrev.disabled = !hasPrev;
     el.btnFooterNext.disabled = !hasNext;
 
+    const alreadyWarm = state.pagesCache.has(idx);
     el.pagesContainer.innerHTML = "";
     el.chapterFooterNav.classList.add("hidden");
-    el.readerStatus.classList.remove("hidden");
-    el.readerStatus.textContent = `Loading ${ch.name}...`;
+    if (!alreadyWarm) {
+      el.readerStatus.classList.remove("hidden");
+      el.readerStatus.textContent = `Loading ${ch.name}...`;
+    }
     updatePageCounter();
     window.scrollTo({ top: 0, behavior: "instant" });
 
     try {
-      const resp = await fetch(apiUrl(`/api/chapter/${idx}/pages`));
-      if (!resp.ok) {
-        const errBody = await resp.json().catch(() => ({}));
-        throw new Error(errBody.error || `HTTP ${resp.status}`);
-      }
-      const data = await resp.json();
+      const data = await fetchChapterPagesData(idx);
+      if (state.chapterIdx !== idx) return;
       state.pages = data.pages || [];
 
       if (state.pages.length === 0) {
         state.pendingStartAtEnd = false;
+        el.readerStatus.classList.remove("hidden");
         el.readerStatus.textContent = "No pages returned for this chapter.";
         return;
       }
@@ -439,15 +722,25 @@
         }
       }
 
+      // Seed loadedPages with any images already decoded by prior prefetch.
+      state.pages.forEach((p, i) => {
+        const cachedImg = state.preloadedImages.get(p.url);
+        if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+          state.loadedPages.add(i);
+        }
+      });
+
       el.readerStatus.classList.add("hidden");
       buildScrubberSegments();
       updatePreparingStatus();
       renderPages();
 
-      if (hasNext) {
-        fetch(apiUrl(`/api/chapter/${idx + 1}/prefetch`), { method: "POST" }).catch(() => {});
-      }
+      // Immediately warm remaining pages of current chapter + next chapters in background.
+      preloadCurrentChapterAhead(idx);
+      prefetchUpcomingChapters(idx);
     } catch (err) {
+      if (state.chapterIdx !== idx) return;
+      el.readerStatus.classList.remove("hidden");
       el.readerStatus.textContent = `Failed to load chapter: ${err.message}`;
     }
   }
@@ -525,11 +818,14 @@
     };
 
     const img = document.createElement("img");
-    img.loading = state.mode === "strip" ? "lazy" : "eager";
+    img.loading = state.mode === "strip" && idx >= 6 ? "lazy" : "eager";
     img.decoding = "async";
     img.alt = `Page ${idx + 1}`;
     img.src = page.url;
     img.onload = markLoaded;
+    if (img.complete && img.naturalWidth > 0) {
+      markLoaded();
+    }
     img.onerror = () => {
       skeleton.remove();
       slot.innerHTML = "";
@@ -561,6 +857,7 @@
             if (!Number.isNaN(idx)) {
               state.currentPage = idx;
               updatePageCounter();
+              preloadCurrentChapterAhead(state.chapterIdx);
             }
           }
         }
@@ -640,6 +937,7 @@
     } else {
       renderPages();
     }
+    preloadCurrentChapterAhead(state.chapterIdx);
   }
 
   function updatePageCounter() {
@@ -688,6 +986,7 @@
     }
     state.currentPage = next;
     renderPages();
+    preloadCurrentChapterAhead(state.chapterIdx);
   }
 
   /* ==================== Routing ==================== */
@@ -901,6 +1200,15 @@
       const resp = await fetch(apiUrl("/api/session"));
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       state.session = await resp.json();
+      state.downloads.clear();
+      (state.session.chapters || []).forEach((ch) => {
+        if (ch.download && ch.download.state && ch.download.state !== "idle") {
+          state.downloads.set(ch.index, ch.download);
+        }
+      });
+      if (hasActiveDownloads()) {
+        startDownloadPolling();
+      }
       loadReadHistory();
       populateChapterSelect();
 

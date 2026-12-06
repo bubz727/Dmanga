@@ -16,6 +16,7 @@ use crate::provider::ExtensionProvider;
 use crate::reader::launch::open_reader_window;
 use crate::reader::{ReaderSessionConfig, start_reader_server};
 use crate::repo::ExtensionStore;
+use crate::repo::config::AppConfig;
 use crate::utils::filter::effective_chapter_number;
 use crate::utils::naming::sanitize_path_component;
 
@@ -97,6 +98,11 @@ pub async fn handle_read(
         chapter_num
     };
 
+    let effective_output_root = match output_root {
+        Some(path) => path.to_path_buf(),
+        None => AppConfig::load(&store.paths().config_json()).await.output_dir,
+    };
+
     launch_reader_session_at(
         provider,
         cookies,
@@ -105,7 +111,7 @@ pub async fn handle_read(
         chapters,
         effective_chapter_num,
         matched_chapter_idx,
-        output_root,
+        Some(effective_output_root.as_path()),
     )
     .await?;
 

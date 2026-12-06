@@ -453,7 +453,49 @@ body {
   color: var(--text-muted);
   border: 1px solid var(--border-control);
   border-radius: 2px;
-  padding: 1px 6px;
+  padding: 2px 6px;
+}
+
+.dl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  border-radius: 2px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-control);
+  background: var(--bg-header);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dl-badge.dl-saved {
+  background: var(--bg-surface);
+  border-color: rgba(117, 168, 135, 0.45);
+  color: var(--status-pro);
+}
+
+.dl-badge.dl-active {
+  background: var(--bg-header);
+  border-color: var(--border-active);
+  color: var(--ink-primary);
+}
+
+.dl-badge.dl-failed {
+  background: var(--bg-surface);
+  border-color: rgba(191, 122, 125, 0.45);
+  color: var(--status-con);
+}
+
+.btn-dl-sm {
+  min-height: 24px;
+  padding: 3px 8px;
+  font-size: 11px;
+  gap: 4px;
 }
 
 .chapter-empty {

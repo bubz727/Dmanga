@@ -9,8 +9,11 @@ use crate::reader::ReaderState;
 use crate::utils::image::detect_image_extension;
 use crate::utils::naming::format_chapter_folder;
 
-const MAX_CACHED_IMAGES: usize = 120;
-const PREFETCH_IMAGE_COUNT: usize = 4;
+const MAX_CACHED_IMAGES: usize = 180;
+const PREFETCH_CONCURRENCY: usize = 4;
+const PREFETCH_CURRENT_CHAPTER_IMAGES: usize = 16;
+const PREFETCH_NEXT_CHAPTER_IMAGES: usize = 12;
+const PREFETCH_NEXT_NEXT_CHAPTER_IMAGES: usize = 6;
 
 #[derive(Debug, Clone)]
 pub(super) enum ChapterPagesSource {
@@ -202,20 +205,70 @@ pub(super) async fn load_cover_image<P: ExtensionProvider>(
     Ok(cached)
 }
 
-pub(super) async fn prefetch_chapter<P: ExtensionProvider>(
+pub(super) async fn prefetch_chapter<P: ExtensionProvider + 'static>(
     state: Arc<ReaderState<P>>,
     ch_idx: usize,
+    max_images: usize,
 ) {
-    let Ok(source) = load_chapter_pages(&state, ch_idx).await else {
+    if ch_idx >= state.chapters.len() {
         return;
-    };
-    let count = source.len().min(PREFETCH_IMAGE_COUNT);
-    for page_idx in 0..count {
-        let _ = load_page_image(&state, ch_idx, page_idx).await;
+    }
+    {
+        let mut inflight = state.prefetch_inflight.lock().await;
+        if !inflight.insert(ch_idx) {
+            return;
+        }
+    }
+
+    if let Ok(source) = load_chapter_pages(&state, ch_idx).await {
+        let count = source.len().min(max_images);
+        let sem = Arc::new(tokio::sync::Semaphore::new(PREFETCH_CONCURRENCY));
+        let mut handles = Vec::with_capacity(count);
+        for page_idx in 0..count {
+            if state.image_cache.lock().await.get(&(ch_idx, page_idx)).is_some() {
+                continue;
+            }
+            let Ok(permit) = sem.clone().acquire_owned().await else {
+                break;
+            };
+            let bg_state = Arc::clone(&state);
+            handles.push(tokio::spawn(async move {
+                let _permit = permit;
+                let _ = load_page_image(&bg_state, ch_idx, page_idx).await;
+            }));
+        }
+        for h in handles {
+            let _ = h.await;
+        }
+    }
+
+    state.prefetch_inflight.lock().await.remove(&ch_idx);
+}
+
+/// Priority-ordered background pre-warmer invoked when the reader opens `current_ch_idx`.
+///
+/// Warms the current chapter's images first so page turns are instant, then prepares the
+/// next two chapters (`+1` and `+2`) so advancing chapters requires no waiting.
+pub(super) async fn warm_chapter_pipeline<P: ExtensionProvider + 'static>(
+    state: Arc<ReaderState<P>>,
+    current_ch_idx: usize,
+) {
+    prefetch_chapter(Arc::clone(&state), current_ch_idx, PREFETCH_CURRENT_CHAPTER_IMAGES).await;
+    if current_ch_idx + 1 < state.chapters.len() {
+        prefetch_chapter(Arc::clone(&state), current_ch_idx + 1, PREFETCH_NEXT_CHAPTER_IMAGES)
+            .await;
+    }
+    if current_ch_idx + 2 < state.chapters.len() {
+        prefetch_chapter(
+            Arc::clone(&state),
+            current_ch_idx + 2,
+            PREFETCH_NEXT_NEXT_CHAPTER_IMAGES,
+        )
+        .await;
     }
 }
 
-async fn scan_local_chapter_images(chapter_dir: &Path) -> Option<Vec<PathBuf>> {
+pub(super) async fn scan_local_chapter_images(chapter_dir: &Path) -> Option<Vec<PathBuf>> {
     let mut rd = tokio::fs::read_dir(chapter_dir).await.ok()?;
     let mut files = Vec::new();
     while let Ok(Some(entry)) = rd.next_entry().await {

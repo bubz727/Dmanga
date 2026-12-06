@@ -7,8 +7,10 @@ use tokio::net::TcpStream;
 
 use crate::provider::ExtensionProvider;
 use crate::reader::ReaderState;
+use crate::reader::download::{ChapterDownloadStatus, enqueue_chapter_download};
 use crate::reader::pages::{
     ChapterPagesSource, load_chapter_pages, load_cover_image, load_page_image, prefetch_chapter,
+    warm_chapter_pipeline,
 };
 
 const READER_HTML: &str = include_str!("assets/index.html");
@@ -30,6 +32,7 @@ struct SessionResponse<'a> {
     cover_url: Option<String>,
     start_in_reader: bool,
     initial_chapter_idx: usize,
+    downloads_enabled: bool,
     chapters: Vec<ChapterSummary<'a>>,
 }
 
@@ -40,6 +43,12 @@ struct ChapterSummary<'a> {
     chapter_number: f32,
     scanlator: Option<&'a str>,
     date_upload: i64,
+    download: ChapterDownloadStatus,
+}
+
+#[derive(Serialize)]
+struct DownloadsSnapshotResponse {
+    downloads: std::collections::HashMap<usize, ChapterDownloadStatus>,
 }
 
 #[derive(Serialize)]
@@ -121,6 +130,7 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
             .await
         }
         ("GET", "/api/session") => {
+            let downloads_map = state.downloads.read().await.clone();
             let payload = SessionResponse {
                 manga_title: &state.manga.title,
                 source_name: &state.source_name,
@@ -157,6 +167,7 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
                     }),
                 start_in_reader: state.start_in_reader,
                 initial_chapter_idx: state.initial_chapter_idx,
+                downloads_enabled: state.local_manga_dir.is_some(),
                 chapters: state
                     .chapters
                     .iter()
@@ -167,9 +178,26 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
                         chapter_number: ch.number,
                         scanlator: ch.scanlator.as_deref(),
                         date_upload: ch.date_upload,
+                        download: downloads_map
+                            .get(&index)
+                            .cloned()
+                            .unwrap_or_else(ChapterDownloadStatus::idle),
                     })
                     .collect(),
             };
+            let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &body,
+                Some("no-store"),
+            )
+            .await
+        }
+        ("GET", "/api/downloads") => {
+            let downloads = state.downloads.read().await.clone();
+            let payload = DownloadsSnapshotResponse { downloads };
             let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
             write_response(
                 &mut stream,
@@ -204,12 +232,12 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
             handle_chapter_get(&mut stream, &state, path).await
         }
         ("POST", path) if path.starts_with("/api/chapter/") && path.ends_with("/prefetch") => {
-            if let Some(ch_idx) = parse_chapter_prefetch_idx(path)
+            if let Some(ch_idx) = parse_chapter_action_idx(path, "/prefetch")
                 && ch_idx < state.chapters.len()
             {
                 let bg_state = Arc::clone(&state);
                 tokio::spawn(async move {
-                    prefetch_chapter(bg_state, ch_idx).await;
+                    prefetch_chapter(bg_state, ch_idx, 12).await;
                 });
             }
             write_response(
@@ -220,6 +248,26 @@ pub(super) async fn handle_connection<P: ExtensionProvider + 'static>(
                 Some("no-store"),
             )
             .await
+        }
+        ("POST", path) if path.starts_with("/api/chapter/") && path.ends_with("/download") => {
+            let Some(ch_idx) = parse_chapter_action_idx(path, "/download") else {
+                return write_json_error(&mut stream, "400 Bad Request", "invalid chapter index")
+                    .await;
+            };
+            match enqueue_chapter_download(Arc::clone(&state), ch_idx).await {
+                Ok(status) => {
+                    let body = serde_json::to_vec(&status).unwrap_or_else(|_| b"{}".to_vec());
+                    write_response(
+                        &mut stream,
+                        "202 Accepted",
+                        "application/json; charset=utf-8",
+                        &body,
+                        Some("no-store"),
+                    )
+                    .await
+                }
+                Err(msg) => write_json_error(&mut stream, "400 Bad Request", msg).await,
+            }
         }
         _ => {
             write_response(
@@ -271,6 +319,11 @@ async fn handle_chapter_get<P: ExtensionProvider + 'static>(
                     from_local_disk,
                     pages,
                 };
+                let bg_state = Arc::clone(state);
+                tokio::spawn(async move {
+                    warm_chapter_pipeline(bg_state, ch_idx).await;
+                });
+
                 let body = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
                 return write_response(
                     stream,
@@ -332,10 +385,8 @@ async fn handle_chapter_get<P: ExtensionProvider + 'static>(
     .await
 }
 
-fn parse_chapter_prefetch_idx(path: &str) -> Option<usize> {
-    let trimmed = path
-        .strip_prefix("/api/chapter/")?
-        .strip_suffix("/prefetch")?;
+fn parse_chapter_action_idx(path: &str, suffix: &str) -> Option<usize> {
+    let trimmed = path.strip_prefix("/api/chapter/")?.strip_suffix(suffix)?;
     trimmed.parse::<usize>().ok()
 }
 

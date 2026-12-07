@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 
 use crate::cdp::CdpController;
 use crate::error::{DmangaError, Result};
-use crate::haruneko::proxy::{EngineBundleSource, HaruNekoProxyHandle};
+use crate::providers::haruneko::proxy::{EngineBundleSource, HaruNekoProxyHandle};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +232,8 @@ mod tests {
     use super::*;
     use crate::cdp::browser::discover_chromium_browser;
     use crate::cdp::cookies::CookieStore;
-    use crate::haruneko::provider::HaruNekoProvider;
-    use crate::provider::ExtensionProvider;
+    use crate::providers::ExtensionProvider;
+    use crate::providers::haruneko::provider::HaruNekoProvider;
 
     #[tokio::test]
     async fn cdp_runtime_executes_mock_engine_and_provider_end_to_end() {

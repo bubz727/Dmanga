@@ -6,10 +6,10 @@
 /engines/keiyoushi/.gradle/
 /engines/keiyoushi/build/
 
-# HaruNeko bridge build artifacts & upstream checkout
-/haruneko-bridge/node_modules/
-/haruneko-bridge/.haruneko-src/
-/haruneko-bridge/dist/
+# HaruNeko engine build artifacts & upstream checkout
+/engines/haruneko/node_modules/
+/engines/haruneko/.haruneko-src/
+/engines/haruneko/dist/
 
 # Local agent instructions and PRD planning docs
 AGENTS.md

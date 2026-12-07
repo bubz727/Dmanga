@@ -1,3 +1,4 @@
+pub mod haruneko;
 pub mod keiyoushi;
 
 use std::future::Future;

@@ -2,7 +2,6 @@ pub mod cdp;
 pub mod cli;
 pub mod downloader;
 pub mod error;
-pub mod haruneko;
 pub mod model;
 pub mod providers;
 pub mod reader;

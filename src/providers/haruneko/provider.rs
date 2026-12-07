@@ -5,10 +5,10 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::error::{DmangaError, Result};
-use crate::haruneko::proxy::base64_decode;
-use crate::haruneko::runtime::{HaruNekoManga, HaruNekoRuntime};
 use crate::model::{Chapter, FilterItem, Manga, MangaStatus, MangasPage, Page, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
+use crate::providers::haruneko::proxy::base64_decode;
+use crate::providers::haruneko::runtime::{HaruNekoManga, HaruNekoRuntime};
 use crate::repo::paths::write_atomic;
 
 const PAGE_SIZE: usize = 30;

@@ -78,7 +78,7 @@ const SETTING_GROUPS: &[SettingGroupDef] = &[
 pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(12), Constraint::Length(6)])
+        .constraints([Constraint::Min(12), Constraint::Length(4)])
         .split(area);
 
     let editing_dir = app.input_mode == InputMode::SettingsOutputDir;
@@ -267,13 +267,6 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
         Line::from(vec![
             Span::styled("Config file     ", t.dim()),
             Span::raw(app.config_path.display().to_string()),
-        ]),
-        Line::from(vec![
-            Span::styled("Status          ", t.dim()),
-            Span::styled(
-                "Changes are saved automatically to config.json.",
-                Style::default().fg(t.success),
-            ),
         ]),
     ];
     let info = Paragraph::new(info_lines)

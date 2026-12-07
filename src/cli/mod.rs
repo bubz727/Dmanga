@@ -73,7 +73,7 @@ Examples:
   dmanga go \"chainsaw man\"
 
 Tip: Restrict and prioritize searched extensions with:
-  dmanga config set go-extensions mangadex,komikcast";
+  dmanga config set go-extensions mangadex,comix";
 
 const AUTH_AFTER_HELP: &str = "\
 Examples:
@@ -435,22 +435,34 @@ fn style_after_help(raw: &str) -> clap::builder::StyledStr {
     const RESET: &str = "\x1b[0m";
 
     let mut out = String::with_capacity(raw.len() + 64);
+    let mut in_tip = false;
     for (idx, line) in raw.lines().enumerate() {
         if idx > 0 {
             out.push('\n');
         }
         if line == "Examples:" {
+            in_tip = false;
             out.push_str(BOLD_YELLOW);
             out.push_str(line);
             out.push_str(RESET);
         } else if let Some(rest) = line.strip_prefix("Tip:") {
+            in_tip = true;
             out.push_str(BOLD_YELLOW);
             out.push_str("Tip:");
             out.push_str(RESET);
             out.push_str(rest);
+        } else if in_tip
+            && let Some(cmd) = line.strip_prefix("  ")
+            && !cmd.is_empty()
+        {
+            out.push_str("  ");
+            out.push_str(BOLD_CYAN);
+            out.push_str(cmd);
+            out.push_str(RESET);
         } else if let Some((before, rest)) = line.split_once("'dmanga ")
             && let Some((cmd_body, after)) = rest.split_once('\'')
         {
+            in_tip = false;
             out.push_str(before);
             out.push('\'');
             out.push_str(BOLD_CYAN);
@@ -460,6 +472,9 @@ fn style_after_help(raw: &str) -> clap::builder::StyledStr {
             out.push('\'');
             out.push_str(after);
         } else {
+            if line.is_empty() {
+                in_tip = false;
+            }
             out.push_str(line);
         }
     }

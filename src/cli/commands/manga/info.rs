@@ -6,8 +6,9 @@ use anyhow::Result;
 use crate::bridge::provider::KeiyoushiJvmProvider;
 use crate::cli::commands::manga::{pick_source, resolve_manga_details, spawn_sidecar};
 use crate::cli::ui::spinner::Spinner;
+use crate::cli::ui::style::{bold, bold_yellow, cyan, dim, green, red, yellow};
 use crate::cli::ui::table::print_table;
-use crate::model::{Manga, SourceInfo};
+use crate::model::{Manga, MangaStatus, SourceInfo};
 use crate::provider::ExtensionProvider;
 use crate::repo::ExtensionStore;
 
@@ -51,21 +52,49 @@ pub async fn handle_info(
         print_table(&["Chapter", "Name", "Scanlator"], &chapter_rows);
     }
     if chapters.len() > 10 {
-        println!("\n... and {} more chapter(s)", chapters.len() - 10);
+        println!(
+            "\n{}",
+            dim(&format!("... and {} more chapter(s)", chapters.len() - 10))
+        );
     }
 
     sidecar.shutdown().await;
     Ok(())
 }
 
+fn style_status(status: MangaStatus) -> String {
+    let text = status.to_string();
+    match status {
+        MangaStatus::Ongoing => green(&text),
+        MangaStatus::Completed | MangaStatus::PublishingFinished => cyan(&text),
+        MangaStatus::OnHiatus => yellow(&text),
+        MangaStatus::Cancelled => red(&text),
+        _ => dim(&text),
+    }
+}
+
 fn print_manga_card(source: &SourceInfo, manga: &Manga, chapter_count: usize) {
-    println!("Title   : {}", manga.title);
-    println!("Source  : {} ({})", source.name, source.lang);
-    println!("Status  : {}", manga.status);
-    println!("Author  : {}", manga.author.as_deref().unwrap_or("-"));
-    println!("Artist  : {}", manga.artist.as_deref().unwrap_or("-"));
+    println!("{} {}", cyan("Title   :"), bold(&manga.title));
     println!(
-        "Genres  : {}",
+        "{} {} {}",
+        cyan("Source  :"),
+        source.name,
+        dim(&format!("({})", source.lang))
+    );
+    println!("{} {}", cyan("Status  :"), style_status(manga.status));
+    println!(
+        "{} {}",
+        cyan("Author  :"),
+        manga.author.as_deref().unwrap_or("-")
+    );
+    println!(
+        "{} {}",
+        cyan("Artist  :"),
+        manga.artist.as_deref().unwrap_or("-")
+    );
+    println!(
+        "{} {}",
+        cyan("Genres  :"),
         if manga.genres.is_empty() {
             "-".to_string()
         } else {
@@ -76,7 +105,11 @@ fn print_manga_card(source: &SourceInfo, manga: &Manga, chapter_count: usize) {
         && !desc.trim().is_empty()
     {
         let preview: String = desc.trim().chars().take(360).collect();
-        println!("Synopsis: {}", preview.replace('\n', " "));
+        println!("{} {}", cyan("Synopsis:"), preview.replace('\n', " "));
     }
-    println!("\nChapters ({chapter_count} total):\n");
+    println!(
+        "\n{} {}\n",
+        bold_yellow("Chapters"),
+        dim(&format!("({chapter_count} total):"))
+    );
 }

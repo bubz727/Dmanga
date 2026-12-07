@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use tokio::task::JoinHandle;
 
+use crate::cli::ui::style::{paint, stderr_color};
+
 /// Braille spinner frames matching the TUI (`src/tui/ui/widgets.rs`).
 const SPINNER_FRAMES: [&str; 10] = [
     "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
@@ -23,7 +25,7 @@ enum SpinnerStyle {
     Bar,
 }
 
-/// Plain (non-colored) interactive terminal loading indicator for CLI commands.
+/// Interactive terminal loading indicator for CLI commands.
 ///
 /// Visual standard:
 /// - [`Spinner::start`]: Braille spinner (`⠋ <msg>`) for non-download loading.
@@ -32,7 +34,7 @@ enum SpinnerStyle {
 ///
 /// Invariants:
 /// - Writes exclusively to `stderr` and only animates when `stderr` is an interactive TTY.
-/// - Uses zero ANSI color codes and zero emojis.
+/// - Emits ANSI colors only on interactive TTYs when `NO_COLOR` is unset; zero emojis.
 /// - Renders the initial frame immediately and always clears the line on finish or `Drop`.
 pub struct Spinner {
     message: Arc<Mutex<String>>,
@@ -55,14 +57,14 @@ impl Spinner {
 
     fn start_with_style(message: impl Into<String>, style: SpinnerStyle) -> Self {
         let is_tty = std::io::stderr().is_terminal();
+        let color = stderr_color();
         let initial_msg = message.into();
         let message = Arc::new(Mutex::new(initial_msg.clone()));
         let running = Arc::new(AtomicBool::new(true));
         let last_cols = Arc::new(Mutex::new(0usize));
 
         if is_tty {
-            let line = format_indicator_line(style, 0, &initial_msg, Duration::ZERO);
-            let cols = line.chars().count();
+            let (line, cols) = format_indicator_line(style, 0, &initial_msg, Duration::ZERO, color);
             let mut stderr = std::io::stderr().lock();
             let _ = write!(stderr, "\r{line}");
             let _ = stderr.flush();
@@ -92,9 +94,9 @@ impl Spinner {
                         .map(|g| g.clone())
                         .unwrap_or_else(|e| e.into_inner().clone());
 
-                    let line = format_indicator_line(style, frame_idx, &text, started.elapsed());
+                    let (line, cols) =
+                        format_indicator_line(style, frame_idx, &text, started.elapsed(), color);
                     frame_idx = frame_idx.wrapping_add(1);
-                    let cols = line.chars().count();
                     let prev_cols = cols_clone
                         .lock()
                         .map(|g| *g)
@@ -163,10 +165,11 @@ impl Drop for Spinner {
     }
 }
 
-/// Plain (non-colored) in-place progress bar for chapter page downloads on an interactive TTY,
+/// In-place progress bar for chapter page downloads on an interactive TTY,
 /// using the same `━` / `─` line style as the TUI.
 pub struct InlineProgress {
     is_tty: bool,
+    color: bool,
     last_cols: usize,
 }
 
@@ -174,6 +177,7 @@ impl InlineProgress {
     pub fn new() -> Self {
         Self {
             is_tty: std::io::stderr().is_terminal(),
+            color: stderr_color(),
             last_cols: 0,
         }
     }
@@ -183,8 +187,7 @@ impl InlineProgress {
         if !self.is_tty {
             return;
         }
-        let line = format_progress_bar(done, total, status, 24);
-        let cols = line.chars().count();
+        let (line, cols) = format_progress_bar(done, total, status, 24, self.color);
         let pad = self.last_cols.saturating_sub(cols);
         let mut stderr = std::io::stderr().lock();
         let _ = write!(stderr, "\r{line}{}", " ".repeat(pad));
@@ -209,18 +212,18 @@ impl Drop for InlineProgress {
     }
 }
 
-fn format_shimmer_bar(width: usize, tick: usize) -> String {
+fn format_shimmer_bar(width: usize, tick: usize, color: bool) -> String {
     let span = width + 8;
     let head = (tick % span) as isize - 4;
-    (0..width)
-        .map(|i| {
-            if (i as isize - head).abs() <= 2 {
-                BAR_HEAVY
-            } else {
-                BAR_LIGHT
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(width * 4);
+    for i in 0..width {
+        if (i as isize - head).abs() <= 2 {
+            out.push_str(&paint(&BAR_HEAVY.to_string(), "36", color));
+        } else {
+            out.push_str(&paint(&BAR_LIGHT.to_string(), "2", color));
+        }
+    }
+    out
 }
 
 fn format_indicator_line(
@@ -228,34 +231,56 @@ fn format_indicator_line(
     tick: usize,
     message: &str,
     elapsed: Duration,
-) -> String {
-    let prefix = match style {
-        SpinnerStyle::Braille => SPINNER_FRAMES[tick % SPINNER_FRAMES.len()].to_string(),
-        SpinnerStyle::Bar => format_shimmer_bar(SHIMMER_WIDTH, tick),
+    color: bool,
+) -> (String, usize) {
+    let (prefix, prefix_cols) = match style {
+        SpinnerStyle::Braille => (
+            paint(SPINNER_FRAMES[tick % SPINNER_FRAMES.len()], "36", color),
+            1,
+        ),
+        SpinnerStyle::Bar => (format_shimmer_bar(SHIMMER_WIDTH, tick, color), SHIMMER_WIDTH),
     };
     let secs = elapsed.as_secs();
     if secs >= 1 {
-        format!("{prefix} {message} ({secs}s)")
+        let timer = format!("({secs}s)");
+        let visible_cols = prefix_cols + 1 + message.chars().count() + 1 + timer.len();
+        (
+            format!("{prefix} {message} {}", paint(&timer, "2", color)),
+            visible_cols,
+        )
     } else {
-        format!("{prefix} {message}")
+        let visible_cols = prefix_cols + 1 + message.chars().count();
+        (format!("{prefix} {message}"), visible_cols)
     }
 }
 
-fn format_progress_bar(done: usize, total: usize, status: &str, width: usize) -> String {
+fn format_progress_bar(
+    done: usize,
+    total: usize,
+    status: &str,
+    width: usize,
+    color: bool,
+) -> (String, usize) {
     let clamped_total = total.max(1);
     let clamped_done = done.min(clamped_total);
     let filled = (clamped_done * width) / clamped_total;
     let empty = width.saturating_sub(filled);
     let pct = (clamped_done * 100) / clamped_total;
-    format!(
-        "    {}{} {}/{} ({:>3}%) {}",
-        BAR_HEAVY.to_string().repeat(filled),
-        BAR_LIGHT.to_string().repeat(empty),
-        done,
-        total,
-        pct,
-        status
-    )
+
+    let filled_str = BAR_HEAVY.to_string().repeat(filled);
+    let empty_str = BAR_LIGHT.to_string().repeat(empty);
+    let bar_code = if total > 0 && done >= total { "32" } else { "36" };
+    let counter = format!("{done}/{total} ({pct:>3}%)");
+    let visible_cols = 4 + width + 1 + counter.len() + 1 + status.chars().count();
+
+    let rendered = format!(
+        "    {}{} {} {}",
+        paint(&filled_str, bar_code, color),
+        paint(&empty_str, "2", color),
+        paint(&counter, "1", color),
+        paint(status, "2", color),
+    );
+    (rendered, visible_cols)
 }
 
 #[cfg(test)]
@@ -264,19 +289,34 @@ mod tests {
 
     #[test]
     fn formats_braille_spinner_without_bar() {
-        let initial =
-            format_indicator_line(SpinnerStyle::Braille, 0, "Loading...", Duration::from_millis(200));
+        let (initial, _) = format_indicator_line(
+            SpinnerStyle::Braille,
+            0,
+            "Loading...",
+            Duration::from_millis(200),
+            false,
+        );
         assert_eq!(initial, format!("{} Loading...", SPINNER_FRAMES[0]));
 
-        let later =
-            format_indicator_line(SpinnerStyle::Braille, 3, "Loading...", Duration::from_secs(2));
+        let (later, _) = format_indicator_line(
+            SpinnerStyle::Braille,
+            3,
+            "Loading...",
+            Duration::from_secs(2),
+            false,
+        );
         assert_eq!(later, format!("{} Loading... (2s)", SPINNER_FRAMES[3]));
     }
 
     #[test]
     fn formats_sweeping_bar_without_braille() {
-        let line =
-            format_indicator_line(SpinnerStyle::Bar, 6, "Installing...", Duration::from_secs(1));
+        let (line, _) = format_indicator_line(
+            SpinnerStyle::Bar,
+            6,
+            "Installing...",
+            Duration::from_secs(1),
+            false,
+        );
         assert!(line.contains(BAR_HEAVY));
         assert!(line.contains(BAR_LIGHT));
         assert!(!SPINNER_FRAMES.iter().any(|f| line.contains(f)));
@@ -285,7 +325,7 @@ mod tests {
 
     #[test]
     fn formats_line_progress_bar() {
-        let half = format_progress_bar(13, 26, "downloaded", 10);
+        let (half, _) = format_progress_bar(13, 26, "downloaded", 10, false);
         assert_eq!(
             half,
             format!(
@@ -295,7 +335,7 @@ mod tests {
             )
         );
 
-        let zero = format_progress_bar(0, 0, "starting", 6);
+        let (zero, _) = format_progress_bar(0, 0, "starting", 6, false);
         assert_eq!(
             zero,
             format!("    {} 0/0 (  0%) starting", BAR_LIGHT.to_string().repeat(6))

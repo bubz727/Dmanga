@@ -7,32 +7,42 @@ use crate::bridge::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
 use crate::cli::commands::update::{VersionCheck, check_version_quick};
 use crate::cli::ui::spinner::Spinner;
+use crate::cli::ui::style::{bold_green, bold_red, bold_yellow, cyan};
 use crate::repo::ExtensionStore;
 
 /// Runs environment and runtime diagnostics (`dmanga doctor`).
 pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> Result<()> {
+    let ok = bold_green("[OK]  ");
+    let warn = bold_yellow("[WARN]");
+    let fail = bold_red("[FAIL]");
+
     // 0. Dmanga version & quick update check
     let ver_spinner = Spinner::start("Checking Dmanga version...");
     let ver_status = check_version_quick().await;
     ver_spinner.finish();
     match ver_status {
         VersionCheck::UpToDate { current } => {
-            println!("[OK]   Dmanga version : v{current} (up-to-date)");
+            println!("{ok} {} v{current} (up-to-date)", cyan("Dmanga version :"));
         }
         VersionCheck::UpdateAvailable { current, latest } => {
             println!(
-                "[WARN] Dmanga version : v{current} (update available: {latest} - run 'dmanga update')"
+                "{warn} {} v{current} (update available: {latest} - run 'dmanga update')",
+                cyan("Dmanga version :")
             );
         }
         VersionCheck::Unavailable { current } => {
-            println!("[OK]   Dmanga version : v{current}");
+            println!("{ok} {} v{current}", cyan("Dmanga version :"));
         }
     }
 
     // 1. Data directory check
     match store.paths().ensure_dirs().await {
-        Ok(()) => println!("[OK]   Data directory : {}", store.paths().root().display()),
-        Err(e) => println!("[FAIL] Data directory : {e}"),
+        Ok(()) => println!(
+            "{ok} {} {}",
+            cyan("Data directory :"),
+            store.paths().root().display()
+        ),
+        Err(e) => println!("{fail} {} {e}", cyan("Data directory :")),
     }
 
     // 2. Java JRE check
@@ -45,17 +55,20 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
             let stderr = String::from_utf8_lossy(&out.stderr);
             let first_line = stderr.lines().next().unwrap_or("java detected").trim();
             println!(
-                "[OK]   Java runtime   : {first_line} ({})",
+                "{ok} {} {first_line} ({})",
+                cyan("Java runtime   :"),
                 java_bin.display()
             );
         }
         Ok(out) => println!(
-            "[FAIL] Java runtime   : {} exited with {}",
+            "{fail} {} {} exited with {}",
+            cyan("Java runtime   :"),
             java_bin.display(),
             out.status
         ),
         Err(e) => println!(
-            "[FAIL] Java runtime   : {} not found ({e})",
+            "{fail} {} {} not found ({e})",
+            cyan("Java runtime   :"),
             java_bin.display()
         ),
     }
@@ -66,7 +79,7 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
         .or_else(discover_runner_jar);
     match runner_jar {
         Some(jar) if jar.is_file() => {
-            println!("[OK]   Runner JAR     : {}", jar.display());
+            println!("{ok} {} {}", cyan("Runner JAR     :"), jar.display());
             let spinner = Spinner::start("Checking JVM sidecar...");
             let spawn_res = JvmSidecar::spawn_quiet(&jar, Some(&store.paths().prefs_dir()), None);
             match spawn_res {
@@ -76,50 +89,64 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
                     spinner.finish();
                     match ping_res {
                         Ok(ping) => println!(
-                            "[OK]   JVM sidecar    : status={} jvm={} extLib={}",
-                            ping.status, ping.jvm_version, ping.ext_lib
+                            "{ok} {} status={} jvm={} extLib={}",
+                            cyan("JVM sidecar    :"),
+                            ping.status,
+                            ping.jvm_version,
+                            ping.ext_lib
                         ),
-                        Err(e) => println!("[FAIL] JVM sidecar    : ping failed ({e})"),
+                        Err(e) => println!("{fail} {} ping failed ({e})", cyan("JVM sidecar    :")),
                     }
                 }
                 Err(e) => {
                     spinner.finish();
-                    println!("[FAIL] JVM sidecar    : spawn failed ({e})");
+                    println!("{fail} {} spawn failed ({e})", cyan("JVM sidecar    :"));
                 }
             }
         }
         Some(jar) => println!(
-            "[FAIL] Runner JAR     : file not found at {}",
+            "{fail} {} file not found at {}",
+            cyan("Runner JAR     :"),
             jar.display()
         ),
         None => println!(
-            "[FAIL] Runner JAR     : dmanga-runner.jar not found (build with 'runner/gradlew shadowJar' or pass --runner-jar)"
+            "{fail} {} dmanga-runner.jar not found (build with 'runner/gradlew shadowJar' or pass --runner-jar)",
+            cyan("Runner JAR     :")
         ),
     }
 
     // 4. Local catalog & installed extensions check
     match store.load_catalog().await {
         Ok(index) => println!(
-            "[OK]   Repo catalog   : '{}' ({} extensions cached)",
+            "{ok} {} '{}' ({} extensions cached)",
+            cyan("Repo catalog   :"),
             index.name,
             index.extension_list.extensions.len()
         ),
-        Err(_) => println!("[WARN] Repo catalog   : not synced yet (run 'dmanga ext sync')"),
+        Err(_) => println!(
+            "{warn} {} not synced yet (run 'dmanga ext sync')",
+            cyan("Repo catalog   :")
+        ),
     }
 
     match store.load_installed().await {
         Ok(reg) => println!(
-            "[OK]   Installed exts : {} extension(s)",
+            "{ok} {} {} extension(s)",
+            cyan("Installed exts :"),
             reg.extensions.len()
         ),
-        Err(e) => println!("[FAIL] Installed exts : failed to read registry ({e})"),
+        Err(e) => println!(
+            "{fail} {} failed to read registry ({e})",
+            cyan("Installed exts :")
+        ),
     }
 
     // 5. Chromium CDP browser check
     match discover_chromium_browser() {
-        Some(path) => println!("[OK]   CDP browser    : {}", path.display()),
+        Some(path) => println!("{ok} {} {}", cyan("CDP browser    :"), path.display()),
         None => println!(
-            "[WARN] CDP browser    : no Brave/Chrome/Edge found (set DMANGA_BROWSER_PATH for Cloudflare/WebView)"
+            "{warn} {} no Brave/Chrome/Edge found (set DMANGA_BROWSER_PATH for Cloudflare/WebView)",
+            cyan("CDP browser    :")
         ),
     }
 

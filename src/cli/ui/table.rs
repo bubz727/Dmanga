@@ -1,4 +1,6 @@
-/// Prints a plain PowerShell-style table with column headers and header-length underlines.
+use crate::cli::ui::style::{bold_yellow, dim};
+
+/// Prints a PowerShell-style table with styled column headers and underlines.
 ///
 /// Example output:
 /// ```text
@@ -22,13 +24,13 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
         }
     }
 
-    println!("{}", format_row(headers, &widths));
+    println!("{}", bold_yellow(&format_row(headers, &widths)));
     let underlines: Vec<String> = headers
         .iter()
         .map(|h| "-".repeat(h.chars().count()))
         .collect();
     let underline_refs: Vec<&str> = underlines.iter().map(String::as_str).collect();
-    println!("{}", format_row(&underline_refs, &widths));
+    println!("{}", dim(&format_row(&underline_refs, &widths)));
 
     for row in rows {
         let cells: Vec<&str> = (0..col_count)

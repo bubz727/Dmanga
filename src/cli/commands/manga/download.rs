@@ -10,6 +10,7 @@ use crate::cli::commands::manga::{
     resolve_manga_details, spawn_sidecar,
 };
 use crate::cli::ui::spinner::{InlineProgress, Spinner};
+use crate::cli::ui::style::{bold_cyan, bold_yellow, dim, green, red, yellow};
 use crate::downloader::{DownloadConfig, Downloader};
 use crate::model::{Chapter, Manga, SourceInfo};
 use crate::provider::ExtensionProvider;
@@ -134,17 +135,21 @@ pub async fn download_selected_chapters(
     let manga_folder = sanitize_path_component(&details.title);
     let manga_dir = output_root.join(&manga_folder);
     println!(
-        "Downloading '{}' ({} chapter(s)) -> {}",
-        details.title,
-        selected.len(),
-        manga_dir.display()
+        "Downloading {} {} {}",
+        bold_cyan(&format!("'{}'", details.title)),
+        dim(&format!("({} chapter(s))", selected.len())),
+        dim(&format!("-> {}", manga_dir.display()))
     );
 
     let downloader = Downloader::new(cookies)?;
     for (idx, ch) in selected.iter().enumerate() {
         let ch_folder = format_chapter_folder(ch);
         let ch_dir = manga_dir.join(&ch_folder);
-        println!("[{}/{}] {}", idx + 1, selected.len(), ch.name);
+        println!(
+            "{} {}",
+            bold_yellow(&format!("[{}/{}]", idx + 1, selected.len())),
+            ch.name
+        );
 
         let page_spinner = Spinner::start(format!("Fetching page list for '{}'...", ch.name));
         let pages = provider.pages(&source.id, ch).await?;
@@ -167,7 +172,7 @@ pub async fn download_selected_chapters(
                         if let Ok(mut bar) = progress_cb.lock() {
                             bar.clear();
                         }
-                        println!("    [{done}/{total}] {status}");
+                        println!("    {} {}", dim(&format!("[{done}/{total}]")), red(status));
                     }
                 },
             )
@@ -176,13 +181,22 @@ pub async fn download_selected_chapters(
             bar.clear();
         }
 
+        let downloaded = green(&format!("{} downloaded", stats.downloaded));
+        let skipped = if stats.skipped > 0 {
+            yellow(&format!("{} skipped", stats.skipped))
+        } else {
+            dim("0 skipped")
+        };
+        let failed = if stats.failed > 0 {
+            red(&format!("{} failed", stats.failed))
+        } else {
+            dim("0 failed")
+        };
         println!(
-            "    Done: {} downloaded, {} skipped, {} failed ({} total) -> {}",
-            stats.downloaded,
-            stats.skipped,
-            stats.failed,
-            stats.total,
-            ch_dir.display()
+            "    {} {downloaded}, {skipped}, {failed} {} {}",
+            green("Done:"),
+            dim(&format!("({} total)", stats.total)),
+            dim(&format!("-> {}", ch_dir.display()))
         );
     }
 

@@ -6,6 +6,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::execute;
 use crossterm::terminal::{self, Clear, ClearType};
 
+use crate::cli::ui::style::{bold_cyan, bold_yellow, cyan, dim};
 use crate::model::{Manga, SourceInfo};
 
 /// A collapsible group of search results belonging to a single extension source.
@@ -231,19 +232,29 @@ fn render_picker(
     let max_cols = term_width.saturating_sub(1).max(20);
     let mut lines: Vec<String> = Vec::new();
 
-    lines.push(truncate_line(
-        &format!(
-            "Search '{}' - {} result(s) across {} source(s)",
-            query,
-            total_matches,
-            groups.len()
-        ),
-        max_cols,
-    ));
-    lines.push(truncate_line(
+    let header_summary = format!(
+        "- {} result(s) across {} source(s)",
+        total_matches,
+        groups.len()
+    );
+    let header_plain_len = 9 + query.chars().count() + 1 + header_summary.chars().count();
+    if header_plain_len <= max_cols {
+        lines.push(format!(
+            "{} {} {}",
+            bold_yellow("Search"),
+            bold_cyan(&format!("'{query}'")),
+            dim(&header_summary)
+        ));
+    } else {
+        lines.push(bold_yellow(&truncate_line(
+            &format!("Search '{query}' {header_summary}"),
+            max_cols,
+        )));
+    }
+    lines.push(dim(&truncate_line(
         "Up/Down: move  Enter/Space: expand or view  v: view  d: download  q: quit",
         max_cols,
-    ));
+    )));
     lines.push(String::new());
 
     let name_width = groups
@@ -256,8 +267,8 @@ fn render_picker(
     let end = (scroll_offset + max_visible).min(rows.len());
     for (idx, row) in rows[scroll_offset..end].iter().enumerate() {
         let abs_idx = scroll_offset + idx;
-        let pointer = if abs_idx == selected { ">" } else { " " };
-        let text = match *row {
+        let is_selected = abs_idx == selected;
+        let rendered = match *row {
             RowKind::Group(gi) => {
                 let g = &groups[gi];
                 let toggle = if g.mangas.is_empty() {
@@ -269,18 +280,57 @@ fn render_picker(
                 };
                 let label = format!("{} ({})", g.source.name, g.source.lang);
                 let padded = pad_right(&truncate_line(&label, name_width), name_width);
-                format!("{pointer} {toggle} {padded}  {} result(s)", g.mangas.len())
+                let count = format!("{} result(s)", g.mangas.len());
+                let plain_len = 6 + padded.chars().count() + 2 + count.chars().count();
+                let pointer_styled = if is_selected {
+                    bold_cyan(">")
+                } else {
+                    " ".to_string()
+                };
+                let toggle_styled = if g.mangas.is_empty() {
+                    dim(toggle)
+                } else {
+                    cyan(toggle)
+                };
+                if plain_len <= max_cols {
+                    let name_styled = if is_selected {
+                        bold_cyan(&padded)
+                    } else {
+                        bold_yellow(&padded)
+                    };
+                    format!(
+                        "{pointer_styled} {toggle_styled} {name_styled}  {}",
+                        dim(&count)
+                    )
+                } else {
+                    let plain = format!(
+                        "{} {toggle} {padded}  {count}",
+                        if is_selected { ">" } else { " " }
+                    );
+                    let clipped = truncate_line(&plain, max_cols);
+                    if is_selected {
+                        bold_cyan(&clipped)
+                    } else {
+                        clipped
+                    }
+                }
             }
             RowKind::Manga(gi, mi) => {
                 let m = &groups[gi].mangas[mi];
-                format!("    {pointer} {}", m.title)
+                let avail = max_cols.saturating_sub(6);
+                let title = truncate_line(&m.title, avail);
+                if is_selected {
+                    format!("    {} {}", bold_cyan(">"), bold_cyan(&title))
+                } else {
+                    format!("      {title}")
+                }
             }
         };
-        lines.push(truncate_line(&text, max_cols));
+        lines.push(rendered);
     }
 
     if rows.len() > max_visible {
-        lines.push(truncate_line(
+        lines.push(dim(&truncate_line(
             &format!(
                 "  showing {}-{} of {}",
                 scroll_offset + 1,
@@ -288,7 +338,7 @@ fn render_picker(
                 rows.len()
             ),
             max_cols,
-        ));
+        )));
     }
 
     for (i, line) in lines.iter().enumerate() {

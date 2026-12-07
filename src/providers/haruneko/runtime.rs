@@ -96,6 +96,16 @@ impl HaruNekoRuntime {
             if ready {
                 return Ok(());
             }
+            if let Ok(Some(boot_err)) = self
+                .eval_json::<Option<String>>("window.__DMANGA_BOOT_ERROR__")
+                .await
+            {
+                return Err(DmangaError::Rpc {
+                    code: -32021,
+                    kind: "HARUNEKO_BOOT_ERROR".to_string(),
+                    message: boot_err,
+                });
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(DmangaError::Rpc {
@@ -298,6 +308,86 @@ mod tests {
             pages[0].image_url.as_deref(),
             Some("https://demo.example/img/1.png")
         );
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires local engines/haruneko/dist/haruneko-engine.js and live internet"]
+    async fn live_haruneko_bundle_fetches_mangaplus_via_cdp() {
+        let bundle_path = std::path::PathBuf::from("engines/haruneko/dist/haruneko-engine.js");
+        assert!(
+            bundle_path.is_file(),
+            "Run `cd engines/haruneko && npm run build` first"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cookies = Arc::new(CookieStore::load(tmp.path()).await.unwrap());
+        let cdp = Arc::new(CdpController::new(tmp.path().join("profile"), cookies));
+        let runtime = HaruNekoRuntime::start(cdp, EngineBundleSource::File(bundle_path))
+            .await
+            .unwrap();
+
+        let ping = runtime.ping().await.unwrap();
+        println!(
+            "HaruNeko live ping: ok={}, websites={}",
+            ping.ok, ping.website_count
+        );
+        assert!(ping.ok);
+        assert!(ping.website_count > 500);
+
+        let websites = runtime.list_websites().await.unwrap();
+        let site = websites
+            .iter()
+            .find(|w| w.id.eq_ignore_ascii_case("shueishamangaplus"))
+            .expect("shueishamangaplus website should be registered");
+        println!("Found website: {} ({}) -> {}", site.title, site.id, site.url);
+
+        let manga = runtime
+            .get_manga_from_url(&site.id, "https://mangaplus.shueisha.co.jp/titles/100269")
+            .await
+            .unwrap()
+            .expect("MANGA Plus manga should resolve from URL");
+        println!("Resolved manga: {} (id={})", manga.title, manga.id);
+
+        let chapters = runtime
+            .fetch_chapters(&site.id, &manga.id, &manga.title)
+            .await
+            .unwrap();
+        println!("Fetched {} chapters", chapters.len());
+        assert!(!chapters.is_empty());
+
+        let first = &chapters[0];
+        let pages = runtime
+            .fetch_pages(&site.id, &manga.id, &manga.title, &first.id, &first.title)
+            .await
+            .unwrap();
+        println!(
+            "Fetched {} pages for '{}' (first: {:?})",
+            pages.len(),
+            first.title,
+            pages.first().map(|p| &p.url)
+        );
+        assert!(!pages.is_empty());
+
+        let img = runtime
+            .fetch_image(
+                &site.id,
+                &manga.id,
+                &manga.title,
+                &first.id,
+                &first.title,
+                0,
+            )
+            .await
+            .unwrap();
+        let decoded = crate::providers::haruneko::proxy::base64_decode(&img.data_base64).unwrap();
+        println!(
+            "Fetched decrypted page 0: mime={}, bytes={}",
+            img.mime_type,
+            decoded.len()
+        );
+        assert!(decoded.len() > 10_000);
 
         runtime.shutdown().await;
     }

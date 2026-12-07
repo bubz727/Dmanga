@@ -35,6 +35,54 @@ const dmangaHaruNekoPlugin = {
             path: path.resolve(__dirname, 'src', 'dmanga-fetch-provider.ts'),
         }));
 
+        // Support Vite-style `?raw` imports (e.g. `*.proto?raw` for MangaPlus/ComicFuz/etc.).
+        build.onResolve({ filter: /\?raw$/ }, (args) => {
+            const clean = args.path.replace(/\?raw$/, '');
+            const resolved = path.resolve(args.resolveDir, clean);
+            return { path: resolved, namespace: 'dmanga-raw-text' };
+        });
+        build.onLoad({ filter: /.*/, namespace: 'dmanga-raw-text' }, (args) => ({
+            contents: fs.readFileSync(args.path, 'utf8'),
+            loader: 'text',
+        }));
+
+        // Replace BackgroundTimers with native setTimeout/setInterval (no inline Worker needed).
+        build.onResolve({ filter: /BackgroundTimers(\.ts)?$/ }, (args) => ({
+            path: args.path,
+            namespace: 'dmanga-timers-stub',
+        }));
+        build.onLoad({ filter: /.*/, namespace: 'dmanga-timers-stub' }, () => ({
+            contents: `
+                export async function Delay(ms, variance = 0) {
+                    const delay = variance > 0 && variance < ms ? ms - variance + 2 * variance * Math.random() : ms;
+                    return new Promise((resolve) => setTimeout(resolve, delay));
+                }
+                export function SetTimeout(cb, ms) { return Promise.resolve(setTimeout(cb, ms)); }
+                export function ClearTimeout(id) { clearTimeout(id); }
+                export function SetInterval(cb, ms) { return Promise.resolve(setInterval(cb, ms)); }
+                export function ClearInterval(id) { clearInterval(id); }
+            `,
+            loader: 'js',
+        }));
+
+        // Stub out unused desktop-only exporters (pdfkit/jszip) and Svelte frontend modules.
+        build.onResolve({ filter: /(^|\/)(exporters\/|frontend\/|svelte$|pdfkit$|jszip$)/ }, (args) => ({
+            path: args.path,
+            namespace: 'dmanga-stub',
+        }));
+        build.onLoad({ filter: /.*/, namespace: 'dmanga-stub' }, () => ({
+            contents: `
+                export default {};
+                export const Info = { ID: 'dmanga', Label: 'Dmanga' };
+                export const FrontendList = [];
+                export const MangaExportFormat = { FolderWithImages: 'folder' };
+                export function CreateChapterExportRegistry() { return {}; }
+                export class MangaExporter {}
+                export function mount() {}
+            `,
+            loader: 'js',
+        }));
+
         // Strip website icon assets (*.webp, *.png, *.jpg, *.svg) to keep the headless bundle tiny.
         build.onResolve({ filter: /\.(webp|png|jpe?g|gif|svg|ico)(\?.*)?$/i }, (args) => ({
             path: args.path,

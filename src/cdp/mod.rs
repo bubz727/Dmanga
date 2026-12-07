@@ -66,7 +66,7 @@ pub struct CdpController {
     cookie_store: Arc<CookieStore>,
     domain_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     failure_cooldowns: Mutex<HashMap<String, Instant>>,
-    active_webviews: Mutex<HashMap<String, CdpBrowserSession>>,
+    active_webviews: Mutex<HashMap<String, Arc<Mutex<CdpBrowserSession>>>>,
     next_webview_id: AtomicU64,
 }
 
@@ -351,7 +351,7 @@ impl CdpController {
         self.active_webviews
             .lock()
             .await
-            .insert(session_id.clone(), session);
+            .insert(session_id.clone(), Arc::new(Mutex::new(session)));
 
         Ok(WebViewLoadResult {
             session_id,
@@ -373,12 +373,15 @@ impl CdpController {
         wait_ms: u64,
         js_interfaces: &HashMap<String, Vec<String>>,
     ) -> Result<WebViewLoadResult> {
-        let mut map = self.active_webviews.lock().await;
-        let session = map.get_mut(session_id).ok_or_else(|| DmangaError::Rpc {
-            code: -32015,
-            kind: "WEBVIEW_CLOSED".to_string(),
-            message: format!("WebView session not found: {session_id}"),
-        })?;
+        let session_arc = {
+            let map = self.active_webviews.lock().await;
+            map.get(session_id).cloned().ok_or_else(|| DmangaError::Rpc {
+                code: -32015,
+                kind: "WEBVIEW_CLOSED".to_string(),
+                message: format!("WebView session not found: {session_id}"),
+            })?
+        };
+        let mut session = session_arc.lock().await;
 
         if !js_interfaces.is_empty() {
             let shim_js = build_js_interface_shim(js_interfaces);
@@ -430,8 +433,10 @@ impl CdpController {
     /// Closes and terminates a persistent WebView CDP browser session.
     pub async fn webview_close(&self, session_id: &str) {
         let removed = self.active_webviews.lock().await.remove(session_id);
-        if let Some(session) = removed {
-            session.close().await;
+        if let Some(session_arc) = removed
+            && let Ok(session) = Arc::try_unwrap(session_arc)
+        {
+            session.into_inner().close().await;
         }
     }
 

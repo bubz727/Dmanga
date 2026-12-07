@@ -21,6 +21,8 @@ interface WindowScriptResponse {
     error?: string | null;
 }
 
+const nativeFetch = globalThis.fetch.bind(globalThis);
+
 function bytesToBase64(bytes: Uint8Array): string {
     let binary = '';
     const chunk = 0x8000;
@@ -63,7 +65,7 @@ export class DmangaFetchProvider extends FetchProvider {
             }
         }
 
-        const proxyResp = await globalThis.fetch('/api/fetch', {
+        const proxyResp = await nativeFetch('/api/fetch', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -112,8 +114,8 @@ export class DmangaFetchProvider extends FetchProvider {
             headers[key] = value;
         });
 
-        const wrappedScript = `(async () => { return (${script}); })()`;
-        const proxyResp = await globalThis.fetch('/api/window-script', {
+        const evalScript = script.trim() ? script : 'null';
+        const proxyResp = await nativeFetch('/api/window-script', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -122,7 +124,7 @@ export class DmangaFetchProvider extends FetchProvider {
             body: JSON.stringify({
                 url: request.url,
                 headers,
-                script: wrappedScript,
+                script: evalScript,
                 delayMs: delay,
             }),
         });
@@ -150,6 +152,16 @@ export class DmangaFetchProvider extends FetchProvider {
 }
 
 const instance = new DmangaFetchProvider();
+
+// Route all external `fetch()` calls (including FetchProto / FetchRegex and direct connector
+// fetches) through Dmanga's CORS-free localhost proxy while keeping same-origin `/api/*` native.
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (req.url.startsWith(window.location.origin)) {
+        return nativeFetch(req);
+    }
+    return instance.Fetch(req);
+}) as typeof globalThis.fetch;
 
 export function SetupFetchProvider(featureFlags: FeatureFlags): void {
     instance.Initialize(featureFlags);

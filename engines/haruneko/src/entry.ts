@@ -1,5 +1,13 @@
+import '@haruneko/engine/ArrayExtensions';
+import '@haruneko/engine/RegExpSafe';
 import * as Websites from '@haruneko/engine/websites/_index';
-import type { MangaPlugin } from '@haruneko/engine/providers/MangaPlugin';
+import {
+    Chapter,
+    Manga,
+    type MangaPlugin,
+    type MangaScraper,
+} from '@haruneko/engine/providers/MangaPlugin';
+import { Priority } from '@haruneko/engine/taskpool/TaskPool';
 
 interface WebsiteSummary {
     id: string;
@@ -38,33 +46,45 @@ function bytesToBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
-const registry = new Map<string, MangaPlugin>();
+const registry = new Map<string, MangaScraper>();
 const initialized = new Set<string>();
 
 for (const exported of Object.values(Websites)) {
     if (typeof exported !== 'function') continue;
     try {
-        const plugin = new (exported as new () => MangaPlugin)();
-        if (plugin && typeof plugin.Identifier === 'string') {
-            registry.set(plugin.Identifier, plugin);
+        const scraper = new (exported as new () => MangaScraper)();
+        if (scraper && typeof scraper.Identifier === 'string') {
+            registry.set(scraper.Identifier, scraper);
         }
     } catch {
-        // Skip non-plugin exports or constructors requiring desktop-only globals.
+        // Skip non-scraper exports or constructors requiring desktop-only globals.
     }
 }
 
-async function getPlugin(websiteId: string): Promise<MangaPlugin> {
-    const plugin = registry.get(websiteId);
-    if (!plugin) {
+function fakePlugin(scraper: MangaScraper): MangaPlugin {
+    return {
+        Identifier: scraper.Identifier,
+        Title: scraper.Title,
+        URI: scraper.URI,
+        Settings: scraper.Settings,
+    } as unknown as MangaPlugin;
+}
+
+async function getScraper(websiteId: string): Promise<MangaScraper> {
+    const scraper = registry.get(websiteId);
+    if (!scraper) {
         throw new Error(`HaruNeko website not found: ${websiteId}`);
     }
+    // Only invoke Initialize() when the connector explicitly overrides it; the base
+    // MediaScraper.Initialize() opens a full browser window for sites that don't need one.
     if (!initialized.has(websiteId)) {
-        if (typeof plugin.Initialize === 'function') {
-            await plugin.Initialize();
+        const proto = Object.getPrototypeOf(scraper);
+        if (proto && Object.prototype.hasOwnProperty.call(proto, 'Initialize')) {
+            await scraper.Initialize();
         }
         initialized.add(websiteId);
     }
-    return plugin;
+    return scraper;
 }
 
 const bridge = {
@@ -74,12 +94,12 @@ const bridge = {
 
     listWebsites(): WebsiteSummary[] {
         const out: WebsiteSummary[] = [];
-        for (const plugin of registry.values()) {
+        for (const scraper of registry.values()) {
             out.push({
-                id: plugin.Identifier,
-                title: plugin.Title,
-                url: plugin.URI?.href ?? '',
-                tags: (plugin.Tags ?? []).map((t) => String(t.Identifier ?? t.Title ?? '')),
+                id: scraper.Identifier,
+                title: scraper.Title,
+                url: scraper.URI?.href ?? '',
+                tags: (scraper.Tags ?? []).map((t) => String(t.Identifier ?? t.Title ?? '')),
             });
         }
         out.sort((a, b) => a.title.localeCompare(b.title));
@@ -87,8 +107,11 @@ const bridge = {
     },
 
     async getMangaFromUrl(websiteId: string, url: string): Promise<MangaSummary | null> {
-        const plugin = await getPlugin(websiteId);
-        const manga = await plugin.TryGetEntry(url);
+        const scraper = await getScraper(websiteId);
+        if (!scraper.ValidateMangaURL(url)) {
+            return null;
+        }
+        const manga = await scraper.FetchManga(fakePlugin(scraper), url);
         if (!manga) return null;
         return {
             id: manga.Identifier,
@@ -98,9 +121,9 @@ const bridge = {
     },
 
     async fetchMangas(websiteId: string): Promise<MangaSummary[]> {
-        const plugin = await getPlugin(websiteId);
-        await plugin.Update();
-        return plugin.Entries.Value.map((m) => ({
+        const scraper = await getScraper(websiteId);
+        const mangas = await scraper.FetchMangas(fakePlugin(scraper));
+        return mangas.map((m) => ({
             id: m.Identifier,
             title: m.Title,
             url: m.Identifier,
@@ -108,10 +131,10 @@ const bridge = {
     },
 
     async fetchChapters(websiteId: string, mangaId: string, mangaTitle: string): Promise<ChapterSummary[]> {
-        const plugin = await getPlugin(websiteId);
-        const manga = plugin.CreateEntry(mangaId, mangaTitle);
-        await manga.Update();
-        return manga.Entries.Value.map((ch) => ({
+        const scraper = await getScraper(websiteId);
+        const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
+        const chapters = await scraper.FetchChapters(manga);
+        return chapters.map((ch) => ({
             id: ch.Identifier,
             title: ch.Title,
         }));
@@ -124,13 +147,13 @@ const bridge = {
         chapterId: string,
         chapterTitle: string,
     ): Promise<PageSummary[]> {
-        const plugin = await getPlugin(websiteId);
-        const manga = plugin.CreateEntry(mangaId, mangaTitle);
-        const chapter = manga.CreateEntry(chapterId, chapterTitle);
-        await chapter.Update();
-        return chapter.Entries.Value.map((page, index) => ({
+        const scraper = await getScraper(websiteId);
+        const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
+        const chapter = new Chapter(scraper, manga, chapterId, chapterTitle);
+        const pages = await scraper.FetchPages(chapter);
+        return pages.map((page, index) => ({
             index,
-            url: (page as unknown as { Link?: URL }).Link?.href ?? '',
+            url: page.Link?.href ?? '',
         }));
     },
 
@@ -142,15 +165,15 @@ const bridge = {
         chapterTitle: string,
         pageIndex: number,
     ): Promise<ImagePayload> {
-        const plugin = await getPlugin(websiteId);
-        const manga = plugin.CreateEntry(mangaId, mangaTitle);
-        const chapter = manga.CreateEntry(chapterId, chapterTitle);
-        await chapter.Update();
-        const page = chapter.Entries.Value[pageIndex];
+        const scraper = await getScraper(websiteId);
+        const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
+        const chapter = new Chapter(scraper, manga, chapterId, chapterTitle);
+        const pages = await scraper.FetchPages(chapter);
+        const page = pages[pageIndex];
         if (!page) {
             throw new Error(`Page index ${pageIndex} out of bounds`);
         }
-        const blob = await page.Fetch(1, new AbortController().signal);
+        const blob = await scraper.FetchImage(page, Priority.Normal, new AbortController().signal);
         const buf = new Uint8Array(await blob.arrayBuffer());
         return {
             mimeType: blob.type || 'image/jpeg',

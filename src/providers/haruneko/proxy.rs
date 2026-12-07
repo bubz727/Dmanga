@@ -183,7 +183,12 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) -> std
         ("GET", "/engine.html") => {
             let html = format!(
                 "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\
-                 <script>window.__DMANGA_TOKEN__ = {};</script>\
+                 <script>\
+                 window.__DMANGA_TOKEN__ = {};\
+                 window.__DMANGA_BOOT_ERROR__ = null;\
+                 window.addEventListener('error', (e) => {{ window.__DMANGA_BOOT_ERROR__ = (e.error && e.error.stack) || e.message || String(e); }});\
+                 window.addEventListener('unhandledrejection', (e) => {{ window.__DMANGA_BOOT_ERROR__ = (e.reason && e.reason.stack) || String(e.reason); }});\
+                 </script>\
                  <script type=\"module\" src=\"/haruneko-engine.js\"></script>\
                  </body></html>",
                 serde_json::to_string(&state.token).unwrap_or_else(|_| "\"\"".to_string())

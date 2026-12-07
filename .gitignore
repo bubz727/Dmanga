@@ -6,6 +6,11 @@
 /runner/.gradle/
 /runner/build/
 
+# HaruNeko bridge build artifacts & upstream checkout
+/haruneko-bridge/node_modules/
+/haruneko-bridge/.haruneko-src/
+/haruneko-bridge/dist/
+
 # Local agent instructions and PRD planning docs
 AGENTS.md
 /prd/

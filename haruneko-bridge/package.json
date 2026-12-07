@@ -1,0 +1,13 @@
+{
+  "name": "dmanga-haruneko-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless esbuild bundler for HaruNeko website connectors running inside Dmanga CDP",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

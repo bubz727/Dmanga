@@ -111,3 +111,41 @@ await esbuild.build({
 
 const sizeKb = (fs.statSync(outFile).size / 1024).toFixed(1);
 console.log(`Built ${outFile} (${sizeKb} KB)`);
+
+// Extract static website metadata (`id`, `title`, `url`, `tags`) from `websites/*.ts`
+// so Dmanga can browse the catalog and match URLs in Rust without launching Chromium.
+function generateCatalog() {
+    const websitesDir = path.join(engineDir, 'websites');
+    const files = fs
+        .readdirSync(websitesDir)
+        .filter((f) => f.endsWith('.ts') && !f.endsWith('_e2e.ts') && !f.endsWith('_test.ts') && !f.startsWith('_'));
+
+    const superRe = /super\s*\(\s*(['"`])([^'"`]+)\1\s*,\s*(['"`])([^'"`]+)\3\s*,\s*(['"`])(https?:\/\/[^'"`]+)\5([\s\S]*?)\)/;
+    const tagRe = /Tags\.([A-Za-z0-9_.]+)/g;
+    const websites = [];
+
+    for (const file of files) {
+        const src = fs.readFileSync(path.join(websitesDir, file), 'utf8');
+        const match = src.match(superRe);
+        if (!match) continue;
+        const id = match[2].trim();
+        const title = match[4].trim();
+        const url = match[6].trim();
+        const rest = match[7] ?? '';
+        const tags = [...new Set([...rest.matchAll(tagRe)].map((m) => m[1]))];
+        websites.push({ id, title, url, tags });
+    }
+
+    websites.sort((a, b) => a.title.localeCompare(b.title));
+    const catalogFile = path.resolve(__dirname, 'dist', 'haruneko-catalog.json');
+    const catalog = {
+        version: '1',
+        generatedAt: new Date().toISOString(),
+        websites,
+    };
+    fs.writeFileSync(catalogFile, JSON.stringify(catalog));
+    const catKb = (fs.statSync(catalogFile).size / 1024).toFixed(1);
+    console.log(`Built ${catalogFile} (${websites.length} websites, ${catKb} KB)`);
+}
+
+generateCatalog();

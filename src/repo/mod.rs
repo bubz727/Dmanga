@@ -123,11 +123,16 @@ impl ExtensionStore {
 
     /// Loads the cached catalog, syncing automatically if no local cache exists yet.
     pub async fn load_or_sync_catalog(&self) -> Result<RepoIndex> {
+        let (index, _) = self.load_or_sync_catalog_tracked().await?;
+        Ok(index)
+    }
+
+    async fn load_or_sync_catalog_tracked(&self) -> Result<(RepoIndex, bool)> {
         match self.load_catalog().await {
-            Ok(index) => Ok(index),
+            Ok(index) => Ok((index, false)),
             Err(DmangaError::CatalogNotSynced) => {
                 self.sync().await?;
-                self.load_catalog().await
+                Ok((self.load_catalog().await?, true))
             }
             Err(e) => Err(e),
         }
@@ -139,13 +144,27 @@ impl ExtensionStore {
     }
 
     /// Installs (or reinstalls) an extension by package name or display name.
+    ///
+    /// Automatically syncs the catalog once if the requested extension is absent from a stale
+    /// local cache or if its cached `jarUrl` returns `404 Not Found`.
     pub async fn install(&self, pkg_or_name: &str) -> Result<InstalledExtension> {
         self.paths.ensure_dirs().await?;
-        let index = self.load_or_sync_catalog().await?;
+        let (mut index, mut synced) = self.load_or_sync_catalog_tracked().await?;
+        if index.find_by_pkg_or_name(pkg_or_name).is_none() && !synced {
+            let report = self.sync().await?;
+            synced = true;
+            if report.updated {
+                index = self.load_catalog().await?;
+            }
+        }
         let entry = index
             .find_by_pkg_or_name(pkg_or_name)
             .ok_or_else(|| DmangaError::ExtensionNotFound(pkg_or_name.to_string()))?;
-        self.download_and_register_with_resync(entry).await
+        if synced {
+            self.download_and_register(entry).await
+        } else {
+            self.download_and_register_with_resync(entry).await
+        }
     }
 
     /// Updates a specific installed extension, or all installed extensions when `pkg_or_name` is `None`.
@@ -224,7 +243,14 @@ impl ExtensionStore {
 
     /// Finds the best matching extension for `raw_url` and installs it automatically if not yet cached.
     pub async fn ensure_installed_for_url(&self, raw_url: &str) -> Result<InstalledExtension> {
-        let index = self.load_or_sync_catalog().await?;
+        let (mut index, mut synced) = self.load_or_sync_catalog_tracked().await?;
+        if index.find_by_url(raw_url)?.is_empty() && !synced {
+            let report = self.sync().await?;
+            synced = true;
+            if report.updated {
+                index = self.load_catalog().await?;
+            }
+        }
         let matches = index.find_by_url(raw_url)?;
         if matches.is_empty() {
             let host = catalog::normalize_host(raw_url)?;
@@ -254,7 +280,11 @@ impl ExtensionStore {
             .copied()
             .unwrap_or(matches[0]);
 
-        self.download_and_register_with_resync(chosen).await
+        if synced {
+            self.download_and_register(chosen).await
+        } else {
+            self.download_and_register_with_resync(chosen).await
+        }
     }
 
     /// Downloads an extension `.jar` and retries once after refreshing `index.json` if the
@@ -486,6 +516,96 @@ mod tests {
         let installed = store.install("DemoExt").await.unwrap();
         assert_eq!(installed.version_code, 2);
         assert_eq!(installed.version_name, "1.6.2");
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_auto_resyncs_when_extension_missing_from_stale_cache() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+
+        let stale_index = r#"{
+            "name": "Keiyoushi",
+            "extensionList": {
+                "extensions": []
+            }
+        }"#;
+        let fresh_index = format!(
+            r#"{{
+                "name": "Keiyoushi",
+                "extensionList": {{
+                    "extensions": [{{
+                        "name": "Voratoon",
+                        "packageName": "eu.kanade.tachiyomi.extension.id.voratoon",
+                        "versionCode": "1",
+                        "versionName": "1.6.1",
+                        "extensionLib": "1.6",
+                        "resources": {{
+                            "jarUrl": "{base_url}/releases/new-tag/voratoon.jar"
+                        }},
+                        "sources": [{{
+                            "id": "99",
+                            "name": "Voratoon",
+                            "language": "id",
+                            "homeUrl": "https://voratoon.example"
+                        }}]
+                    }}]
+                }}
+            }}"#
+        );
+
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+
+                let (status, content_type, body): (&str, &str, Vec<u8>) = match path {
+                    "/index.json" => (
+                        "200 OK",
+                        "application/json",
+                        fresh_index.as_bytes().to_vec(),
+                    ),
+                    "/releases/new-tag/voratoon.jar" => (
+                        "200 OK",
+                        "application/java-archive",
+                        b"PK\x03\x04dummy-voratoon-jar".to_vec(),
+                    ),
+                    _ => ("404 Not Found", "text/plain", b"Not Found".to_vec()),
+                };
+
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                sock.write_all(header.as_bytes()).await.unwrap();
+                sock.write_all(&body).await.unwrap();
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf());
+        paths.ensure_dirs().await.unwrap();
+        write_atomic(&paths.index_json(), stale_index.as_bytes())
+            .await
+            .unwrap();
+
+        let store = ExtensionStore::with_index_url(paths, format!("{base_url}/index.json"))
+            .unwrap();
+        let installed = store.install("voratoon").await.unwrap();
+        assert_eq!(installed.name, "Voratoon");
+        assert_eq!(installed.version_code, 1);
 
         server.await.unwrap();
     }

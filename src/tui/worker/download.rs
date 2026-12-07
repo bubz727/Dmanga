@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 
 use crate::downloader::DownloadConfig;
 use crate::model::Chapter;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::tui::state::{BgEvent, JobStatus};
 use crate::tui::worker::TuiWorker;
 

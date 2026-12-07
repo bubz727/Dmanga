@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::{
     extract_chapter_token, find_matching_chapter_index, pick_source, resolve_direct_chapter,
@@ -13,7 +13,7 @@ use crate::cli::ui::spinner::{InlineProgress, Spinner};
 use crate::cli::ui::style::{bold_cyan, bold_yellow, dim, green, red, yellow};
 use crate::downloader::{DownloadConfig, Downloader};
 use crate::model::{Chapter, Manga, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::ExtensionStore;
 use crate::repo::config::AppConfig;
 use crate::utils::filter::select_chapters;

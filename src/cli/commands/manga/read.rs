@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::{
     ensure_extension_by_name, extract_chapter_token, find_matching_chapter_index, pick_source,
@@ -12,7 +12,7 @@ use crate::cli::commands::manga::{
 use crate::cli::ui::spinner::Spinner;
 use crate::downloader::Downloader;
 use crate::model::{Chapter, Manga, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::reader::launch::open_reader_window_with_options;
 use crate::reader::{ReaderSessionConfig, start_reader_server};
 use crate::repo::ExtensionStore;

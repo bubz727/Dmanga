@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::model::{FilterItem, Manga, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::registry::InstalledExtension;
 use crate::tui::state::{BgEvent, BrowseMode};
 use crate::tui::worker::TuiWorker;

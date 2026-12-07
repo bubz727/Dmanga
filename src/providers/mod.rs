@@ -1,3 +1,5 @@
+pub mod keiyoushi;
+
 use std::future::Future;
 use std::path::Path;
 

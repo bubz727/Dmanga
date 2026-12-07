@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::download::download_selected_chapters;
 use crate::cli::commands::manga::read::launch_reader_session;
@@ -15,7 +15,7 @@ use crate::cli::ui::picker::{
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::table::print_table;
 use crate::downloader::DownloadConfig;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::ExtensionStore;
 use crate::repo::config::AppConfig;
 use crate::utils::filter::select_chapters;

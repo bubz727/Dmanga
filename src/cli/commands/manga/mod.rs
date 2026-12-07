@@ -9,11 +9,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use url::Url;
 
-use crate::bridge::{JvmSidecar, discover_runner_jar};
+use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::model::{Chapter, Manga, MangaStatus, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::ExtensionStore;
 use crate::repo::registry::InstalledExtension;
 

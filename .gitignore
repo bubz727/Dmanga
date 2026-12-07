@@ -2,9 +2,9 @@
 /target/
 /dist/
 
-# Kotlin / Gradle runner artifacts
-/runner/.gradle/
-/runner/build/
+# Keiyoushi Kotlin / Gradle engine artifacts
+/engines/keiyoushi/.gradle/
+/engines/keiyoushi/build/
 
 # HaruNeko bridge build artifacts & upstream checkout
 /haruneko-bridge/node_modules/

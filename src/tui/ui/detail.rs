@@ -40,14 +40,20 @@ pub fn render_detail_view(
         .constraints(constraints)
         .split(area);
 
+    const MAX_VISIBLE_GENRES: usize = 12;
+
     let badge_color = status_color(t, detail.manga.status);
     let mut genre_spans: Vec<Span> = vec![Span::styled("Genres  ", t.dim())];
     if detail.manga.genres.is_empty() {
         genre_spans.push(Span::styled("-", t.dim()));
     } else {
-        for g in &detail.manga.genres {
+        for g in detail.manga.genres.iter().take(MAX_VISIBLE_GENRES) {
             genre_spans.push(chip(t, g.clone(), t.accent_alt));
             genre_spans.push(Span::raw(" "));
+        }
+        let remaining = detail.manga.genres.len().saturating_sub(MAX_VISIBLE_GENRES);
+        if remaining > 0 {
+            genre_spans.push(Span::styled(format!("and +{remaining} more"), t.dim()));
         }
     }
 

@@ -26,16 +26,18 @@ pub fn render(frame: &mut Frame, app: &AppState) {
     frame.render_widget(Clear, frame.area());
     frame.render_widget(Block::default().style(t.base()), frame.area());
 
+    let show_breadcrumb = app.tab != ActiveTab::Settings;
+    let header_height = if show_breadcrumb { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // Tab bar + underline + breadcrumb
-            Constraint::Min(10),   // Main workspace
-            Constraint::Length(2), // Status line + key chips
+            Constraint::Length(header_height), // Tab bar + underline (+ optional breadcrumb)
+            Constraint::Min(10),               // Main workspace
+            Constraint::Length(2),             // Status line + key chips
         ])
         .split(frame.area());
 
-    render_header(frame, app, &t, chunks[0]);
+    render_header(frame, app, &t, chunks[0], show_breadcrumb);
 
     match app.tab {
         ActiveTab::Browse => {
@@ -53,14 +55,25 @@ pub fn render(frame: &mut Frame, app: &AppState) {
     render_footer(frame, app, &t, chunks[2]);
 }
 
-fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
+fn render_header(
+    frame: &mut Frame,
+    app: &AppState,
+    t: &Theme,
+    area: Rect,
+    show_breadcrumb: bool,
+) {
+    let constraints: Vec<Constraint> = if show_breadcrumb {
+        vec![
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ]
+    } else {
+        vec![Constraint::Length(1), Constraint::Length(1)]
+    };
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
+        .constraints(constraints)
         .split(area);
 
     let active_jobs = app.active_job_count();
@@ -136,7 +149,9 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     );
     cells.truncate(width);
     frame.render_widget(Paragraph::new(Line::from(cells)).style(t.base()), rows[1]);
-    frame.render_widget(Paragraph::new(breadcrumb(app, t)).style(t.base()), rows[2]);
+    if show_breadcrumb {
+        frame.render_widget(Paragraph::new(breadcrumb(app, t)).style(t.base()), rows[2]);
+    }
 }
 
 /// Location trail under the tab bar, e.g. `Browse > MangaDex (en) > Popular > Title`.

@@ -5,56 +5,39 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::repo::config::AppConfig;
 use crate::tui::state::{AppState, InputMode, LANG_FILTERS};
 use crate::tui::theme;
-use crate::tui::ui::settings::{SettingId, SettingRow, visible_setting_rows};
+use crate::tui::ui::settings::{SETTING_ITEMS, SettingId};
 use crate::tui::worker::TuiWorker;
 
 pub fn handle_settings_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
-    let rows = visible_setting_rows(&app.expanded_setting_groups);
-    if rows.is_empty() {
+    if SETTING_ITEMS.is_empty() {
         return;
     }
-    if app.selected_setting_idx >= rows.len() {
-        app.selected_setting_idx = rows.len() - 1;
+    if app.selected_setting_idx >= SETTING_ITEMS.len() {
+        app.selected_setting_idx = SETTING_ITEMS.len() - 1;
     }
+    let current = SETTING_ITEMS[app.selected_setting_idx];
 
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => {
-            app.selected_setting_idx = (app.selected_setting_idx + 1).min(rows.len() - 1);
+            app.selected_setting_idx = (app.selected_setting_idx + 1).min(SETTING_ITEMS.len() - 1);
         }
         KeyCode::Char('k') | KeyCode::Up => {
             app.selected_setting_idx = app.selected_setting_idx.saturating_sub(1);
         }
-        KeyCode::Left | KeyCode::Char('h') => match rows[app.selected_setting_idx] {
-            SettingRow::Group(g_idx) => {
-                app.expanded_setting_groups.remove(&g_idx);
-            }
-            SettingRow::Item(id) => adjust_setting(app, worker, id, false),
-        },
-        KeyCode::Right | KeyCode::Char('l') => match rows[app.selected_setting_idx] {
-            SettingRow::Group(g_idx) => {
-                app.expanded_setting_groups.insert(g_idx);
-            }
-            SettingRow::Item(id) => adjust_setting(app, worker, id, true),
-        },
-        KeyCode::Char(' ') => match rows[app.selected_setting_idx] {
-            SettingRow::Group(g_idx) => {
-                toggle_group(app, g_idx);
-            }
-            SettingRow::Item(id) => adjust_setting(app, worker, id, true),
-        },
-        KeyCode::Enter => match rows[app.selected_setting_idx] {
-            SettingRow::Group(g_idx) => {
-                toggle_group(app, g_idx);
-            }
-            SettingRow::Item(SettingId::OutputDir) => {
+        KeyCode::Left | KeyCode::Char('h') => adjust_setting(app, worker, current, false),
+        KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
+            adjust_setting(app, worker, current, true);
+        }
+        KeyCode::Enter => match current {
+            SettingId::OutputDir => {
                 app.output_dir_input = app.output_root.display().to_string();
                 app.input_mode = InputMode::SettingsOutputDir;
             }
-            SettingRow::Item(SettingId::PagePrefix) => {
+            SettingId::PagePrefix => {
                 app.page_prefix_input = app.config.page_prefix.clone();
                 app.input_mode = InputMode::SettingsPagePrefix;
             }
-            SettingRow::Item(id) => adjust_setting(app, worker, id, true),
+            id => adjust_setting(app, worker, id, true),
         },
         KeyCode::Char('r') | KeyCode::Char('R') => {
             let defaults = AppConfig::default();
@@ -67,16 +50,6 @@ pub fn handle_settings_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent
             app.status_line = "Settings reset to defaults.".to_string();
         }
         _ => {}
-    }
-}
-
-fn toggle_group(app: &mut AppState, g_idx: usize) {
-    if !app.expanded_setting_groups.remove(&g_idx) {
-        app.expanded_setting_groups.insert(g_idx);
-    }
-    let new_len = visible_setting_rows(&app.expanded_setting_groups).len();
-    if new_len > 0 && app.selected_setting_idx >= new_len {
-        app.selected_setting_idx = new_len - 1;
     }
 }
 

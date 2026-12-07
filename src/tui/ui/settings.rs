@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
@@ -28,12 +26,21 @@ pub enum SettingId {
     AutoUpdateDmanga,
 }
 
-/// Flattened visible row inside the collapsible Settings dropdown list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingRow {
-    Group(usize),
-    Item(SettingId),
-}
+/// Flat ordered list of all editable settings (used for cursor navigation, skipping section headers).
+pub const SETTING_ITEMS: &[SettingId] = &[
+    SettingId::Theme,
+    SettingId::OutputDir,
+    SettingId::OutputFormat,
+    SettingId::ImageFormat,
+    SettingId::PagePrefix,
+    SettingId::PagePadding,
+    SettingId::Concurrency,
+    SettingId::MaxConcurrentChapters,
+    SettingId::ForceRedownload,
+    SettingId::DefaultLang,
+    SettingId::AutoUpdateExtensions,
+    SettingId::AutoUpdateDmanga,
+];
 
 struct SettingGroupDef {
     title: &'static str,
@@ -67,20 +74,6 @@ const SETTING_GROUPS: &[SettingGroupDef] = &[
         ],
     },
 ];
-
-/// Returns the flattened list of visible group headers and child setting rows.
-pub fn visible_setting_rows(expanded: &BTreeSet<usize>) -> Vec<SettingRow> {
-    let mut rows = Vec::new();
-    for (idx, group) in SETTING_GROUPS.iter().enumerate() {
-        rows.push(SettingRow::Group(idx));
-        if expanded.contains(&idx) {
-            for &item in group.items {
-                rows.push(SettingRow::Item(item));
-            }
-        }
-    }
-    rows
-}
 
 pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     let chunks = Layout::default()
@@ -147,27 +140,21 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
         None => format!("Ch 1/{preview_file}"),
     };
 
-    let visible = visible_setting_rows(&app.expanded_setting_groups);
-    let rows: Vec<Row<'_>> = visible
-        .iter()
-        .map(|entry| match *entry {
-            SettingRow::Group(g_idx) => {
-                let g = &SETTING_GROUPS[g_idx];
-                let expanded = app.expanded_setting_groups.contains(&g_idx);
-                let marker = if expanded { "[-]" } else { "[+]" };
-                Row::new(vec![
-                    Cell::from(Line::from(vec![
-                        Span::styled(format!("{marker} "), Style::default().fg(t.accent_alt)),
-                        Span::styled(g.title, t.heading()),
-                    ])),
-                    Cell::from(Line::from(Span::styled(
-                        format!("{} setting(s)", g.items.len()),
-                        t.dim(),
-                    ))),
-                    Cell::from("Enter/Space: expand or collapse section").style(t.dim()),
-                ])
+    let selected_id = SETTING_ITEMS[app.selected_setting_idx.min(SETTING_ITEMS.len() - 1)];
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    let mut selected_table_row: Option<usize> = None;
+
+    for group in SETTING_GROUPS {
+        rows.push(Row::new(vec![
+            Cell::from(Line::from(Span::styled(group.title, t.heading()))),
+            Cell::from(""),
+            Cell::from(""),
+        ]));
+        for &id in group.items {
+            if id == selected_id {
+                selected_table_row = Some(rows.len());
             }
-            SettingRow::Item(id) => match id {
+            let row = match id {
                 SettingId::Theme => Row::new(vec![
                     Cell::from("  Theme"),
                     Cell::from(Line::from(Span::styled(
@@ -252,13 +239,10 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
                     Cell::from("Automatically install newer Dmanga releases in background")
                         .style(t.dim()),
                 ]),
-            },
-        })
-        .collect();
-
-    let header = Row::new(vec!["Setting", "Value", "Description"])
-        .style(t.heading())
-        .bottom_margin(1);
+            };
+            rows.push(row);
+        }
+    }
 
     let table = Table::new(
         rows,
@@ -268,13 +252,11 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
             Constraint::Min(20),
         ],
     )
-    .header(header)
     .block(panel(t, title_line(t, "Settings", true), true))
     .row_highlight_style(t.selected())
     .highlight_symbol(SELECT_SYMBOL);
 
-    let max_idx = visible.len().saturating_sub(1);
-    let mut state = TableState::default().with_selected(Some(app.selected_setting_idx.min(max_idx)));
+    let mut state = TableState::default().with_selected(selected_table_row);
     frame.render_stateful_widget(table, chunks[0], &mut state);
 
     let info_lines = vec![

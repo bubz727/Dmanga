@@ -67,7 +67,6 @@ pub struct AppState {
     pub config: AppConfig,
     pub config_path: PathBuf,
     pub selected_setting_idx: usize,
-    pub expanded_setting_groups: BTreeSet<usize>,
     pub output_dir_input: String,
     pub page_prefix_input: String,
 }
@@ -136,7 +135,6 @@ impl AppState {
             config,
             config_path,
             selected_setting_idx: 0,
-            expanded_setting_groups: BTreeSet::from([0, 1, 2]),
             output_dir_input: String::new(),
             page_prefix_input: String::new(),
         }

@@ -4,7 +4,7 @@ mod ui;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::builder::styling::Styles;
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::repo::ExtensionStore;
@@ -114,8 +114,8 @@ Examples:
     about = "",
     long_about = None,
     after_help = ROOT_AFTER_HELP,
-    color = ColorChoice::Never,
-    styles = Styles::plain(),
+    color = ColorChoice::Auto,
+    styles = cli_styles(),
     propagate_version = false,
 )]
 pub struct Cli {
@@ -419,22 +419,71 @@ pub enum ConfigAction {
     },
 }
 
-/// Applies plain (non-colored) formatting and omits the `Usage:` header across
-/// the root command and all nested subcommands.
-fn configure_plain_help(cmd: clap::Command) -> clap::Command {
+fn cli_styles() -> Styles {
+    Styles::styled()
+        .header(AnsiColor::Yellow.on_default() | Effects::BOLD)
+        .usage(AnsiColor::Yellow.on_default() | Effects::BOLD)
+        .literal(AnsiColor::Cyan.on_default() | Effects::BOLD)
+        .placeholder(AnsiColor::Cyan.on_default())
+}
+
+/// Colors `Examples:` / `Tip:` headings (bold yellow) and inline `'dmanga <command> --help'`
+/// hints (bold cyan) while keeping example lines and descriptions plain white.
+fn style_after_help(raw: &str) -> clap::builder::StyledStr {
+    const BOLD_YELLOW: &str = "\x1b[1;33m";
+    const BOLD_CYAN: &str = "\x1b[1;36m";
+    const RESET: &str = "\x1b[0m";
+
+    let mut out = String::with_capacity(raw.len() + 64);
+    for (idx, line) in raw.lines().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if line == "Examples:" {
+            out.push_str(BOLD_YELLOW);
+            out.push_str(line);
+            out.push_str(RESET);
+        } else if let Some(rest) = line.strip_prefix("Tip:") {
+            out.push_str(BOLD_YELLOW);
+            out.push_str("Tip:");
+            out.push_str(RESET);
+            out.push_str(rest);
+        } else if let Some((before, rest)) = line.split_once("'dmanga ")
+            && let Some((cmd_body, after)) = rest.split_once('\'')
+        {
+            out.push_str(before);
+            out.push('\'');
+            out.push_str(BOLD_CYAN);
+            out.push_str("dmanga ");
+            out.push_str(cmd_body);
+            out.push_str(RESET);
+            out.push('\'');
+            out.push_str(after);
+        } else {
+            out.push_str(line);
+        }
+    }
+    clap::builder::StyledStr::from(out)
+}
+
+/// Applies consistent help styling and template across the root command and all nested subcommands.
+fn configure_help(mut cmd: clap::Command) -> clap::Command {
     let template = if cmd.get_about().is_none_or(|a| a.to_string().is_empty()) {
         ROOT_HELP_TEMPLATE
     } else {
         SUBCOMMAND_HELP_TEMPLATE
     };
-    cmd.color(ColorChoice::Never)
-        .styles(Styles::plain())
+    if let Some(after) = cmd.get_after_help().map(|s| s.to_string()) {
+        cmd = cmd.after_help(style_after_help(&after));
+    }
+    cmd.color(ColorChoice::Auto)
+        .styles(cli_styles())
         .help_template(template)
-        .mut_subcommands(configure_plain_help)
+        .mut_subcommands(configure_help)
 }
 
 fn parse_cli() -> Cli {
-    let matches = configure_plain_help(Cli::command()).get_matches();
+    let matches = configure_help(Cli::command()).get_matches();
     match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(err) => err.exit(),

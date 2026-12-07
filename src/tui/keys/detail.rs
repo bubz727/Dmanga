@@ -218,7 +218,10 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
     }
 
     if count > 0 {
-        app.status_line = format!("Enqueued {count} chapter(s) for '{manga_title}'.");
+        app.status_line = format!(
+            "Enqueued {count} chapter(s) for '{}'.",
+            crate::tui::ui::widgets::short_title(&manga_title)
+        );
         app.tab = ActiveTab::Downloads;
     }
 }

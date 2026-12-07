@@ -210,7 +210,7 @@ impl TuiWorker {
         tokio::spawn(async move {
             let _ = tx.send(BgEvent::Status(format!(
                 "Loading details & chapters for '{}'...",
-                manga.title
+                crate::tui::ui::widgets::short_title(&manga.title)
             )));
             let details = match provider.manga_details(&source.id, &manga.url).await {
                 Ok(d) => d,

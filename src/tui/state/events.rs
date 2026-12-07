@@ -40,7 +40,6 @@ impl AppState {
                 self.clamp_selections();
             }
             BgEvent::SourcesLoaded { pkg, sources } => {
-                self.busy = false;
                 let chosen = sources
                     .iter()
                     .find(|s| s.lang.eq_ignore_ascii_case("en"))
@@ -48,6 +47,9 @@ impl AppState {
                     .cloned();
                 self.active_pkg = Some(pkg);
                 if let Some(src) = chosen {
+                    // Keep `busy = true` until `BrowseResults` (or `Error`) arrives so the
+                    // footer spinner, header shimmer, and loading view stay active.
+                    self.busy = true;
                     self.status_line = format!(
                         "Loaded {} ({}). Loading popular manga...",
                         src.name, src.lang
@@ -58,6 +60,7 @@ impl AppState {
                     self.filter_selected_idx = 0;
                     self.expanded_filter_groups.clear();
                 } else {
+                    self.busy = false;
                     self.status_line = "Extension returned zero sources.".to_string();
                 }
             }
@@ -146,7 +149,7 @@ impl AppState {
                 let manga = *manga;
                 self.status_line = format!(
                     "Loaded '{}' ({} chapters). Space: select, r: range, d: download, Esc: back.",
-                    manga.title,
+                    crate::tui::ui::widgets::short_title(&manga.title),
                     chapters.len()
                 );
                 self.detail = Some(DetailView {

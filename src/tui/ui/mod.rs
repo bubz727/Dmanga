@@ -3,10 +3,10 @@ mod detail;
 mod downloads;
 mod extensions;
 pub(crate) mod settings;
-mod widgets;
+pub(crate) mod widgets;
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
@@ -18,7 +18,7 @@ use crate::tui::ui::detail::render_detail_view;
 use crate::tui::ui::downloads::render_downloads_view;
 use crate::tui::ui::extensions::render_extensions_view;
 use crate::tui::ui::settings::render_settings_view;
-use crate::tui::ui::widgets::{shimmer_spans, spinner};
+use crate::tui::ui::widgets::spinner;
 
 /// Renders the entire interactive TUI frame. All colors come from the active [`Theme`].
 pub fn render(frame: &mut Frame, app: &AppState) {
@@ -119,14 +119,6 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
     }
     frame.render_widget(Paragraph::new(Line::from(spans)).style(t.base()), rows[0]);
 
-    if app.busy {
-        let right = Line::from(vec![Span::styled(
-            format!("{} working ", spinner(app)),
-            Style::default().fg(t.accent_alt),
-        )]);
-        frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), rows[0]);
-    }
-
     let width = area.width as usize;
     let mut cells: Vec<Span> = Vec::with_capacity(width);
     for (len, active) in &rule {
@@ -143,14 +135,6 @@ fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect) {
         Span::styled("\u{2500}", Style::default().fg(t.surface)),
     );
     cells.truncate(width);
-    if app.busy {
-        let sweep = shimmer_spans(t, width, app.anim_ms());
-        for (cell, sweep_cell) in cells.iter_mut().zip(sweep) {
-            if sweep_cell.style.fg != Some(t.surface) {
-                *cell = sweep_cell;
-            }
-        }
-    }
     frame.render_widget(Paragraph::new(Line::from(cells)).style(t.base()), rows[1]);
     frame.render_widget(Paragraph::new(breadcrumb(app, t)).style(t.base()), rows[2]);
 }

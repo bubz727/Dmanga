@@ -36,12 +36,18 @@ fn apply_chapter_range_selection(app: &mut AppState, spec: &str) {
         return;
     }
 
+    // Apply range/latest against the currently filtered chapters (newest-first order).
+    let mut matching_indices = detail.visible_chapter_indices();
+    if detail.chapters_asc {
+        matching_indices.reverse();
+    }
+
     let lower = spec.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("latest")
         && let Ok(n) = rest.trim().parse::<usize>()
     {
         detail.checked_indices.clear();
-        for idx in 0..n.min(detail.chapters.len()) {
+        for &idx in matching_indices.iter().take(n) {
             detail.checked_indices.insert(idx);
         }
         app.status_line = format!(
@@ -54,8 +60,9 @@ fn apply_chapter_range_selection(app: &mut AppState, spec: &str) {
     match parse_ranges(spec) {
         Ok(ranges) => {
             detail.checked_indices.clear();
-            for (idx, ch) in detail.chapters.iter().enumerate() {
-                if let Some(num) = effective_chapter_number(ch)
+            for &idx in &matching_indices {
+                if let Some(ch) = detail.chapters.get(idx)
+                    && let Some(num) = effective_chapter_number(ch)
                     && ranges.iter().any(|r| r.contains(num))
                 {
                     detail.checked_indices.insert(idx);
@@ -78,10 +85,11 @@ pub fn handle_detail_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
             app.detail = None;
         }
         KeyCode::Char('j') | KeyCode::Down => {
-            if let Some(d) = app.detail.as_mut()
-                && !d.chapters.is_empty()
-            {
-                d.selected_chapter_idx = (d.selected_chapter_idx + 1).min(d.chapters.len() - 1);
+            if let Some(d) = app.detail.as_mut() {
+                let len = d.visible_chapter_indices().len();
+                if len > 0 {
+                    d.selected_chapter_idx = (d.selected_chapter_idx + 1).min(len - 1);
+                }
             }
         }
         KeyCode::Char('k') | KeyCode::Up => {
@@ -101,20 +109,56 @@ pub fn handle_detail_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
         }
         KeyCode::Char(' ') => {
             if let Some(d) = app.detail.as_mut()
-                && d.selected_chapter_idx < d.chapters.len()
+                && let Some(idx) = d.chapter_index_at(d.selected_chapter_idx)
+                && !d.checked_indices.remove(&idx)
             {
-                let idx = d.selected_chapter_idx;
-                if !d.checked_indices.remove(&idx) {
-                    d.checked_indices.insert(idx);
+                d.checked_indices.insert(idx);
+            }
+        }
+        KeyCode::Char('s') => {
+            if let Some(d) = app.detail.as_mut() {
+                d.chapters_asc = !d.chapters_asc;
+                d.selected_chapter_idx = 0;
+                app.status_line = format!(
+                    "Chapter order: {}.",
+                    if d.chapters_asc {
+                        "Ascending (oldest first)"
+                    } else {
+                        "Descending (newest first)"
+                    }
+                );
+            }
+        }
+        KeyCode::Char('f') => {
+            if let Some(d) = app.detail.as_mut() {
+                if d.scanlators.is_empty() {
+                    app.status_line = "No scanlator groups available to filter.".to_string();
+                } else {
+                    d.selected_scanlator = match d.selected_scanlator {
+                        None => Some(0),
+                        Some(i) if i + 1 < d.scanlators.len() => Some(i + 1),
+                        Some(_) => None,
+                    };
+                    d.selected_chapter_idx = 0;
+                    let label = d.active_scanlator().unwrap_or("All");
+                    let count = d.visible_chapter_indices().len();
+                    app.status_line = format!("Chapter filter: {label} ({count} chapters).");
                 }
             }
         }
         KeyCode::Char('a') => {
             if let Some(d) = app.detail.as_mut() {
-                if d.checked_indices.len() == d.chapters.len() {
-                    d.checked_indices.clear();
+                let visible = d.visible_chapter_indices();
+                let all_checked = !visible.is_empty()
+                    && visible.iter().all(|idx| d.checked_indices.contains(idx));
+                if all_checked {
+                    for idx in visible {
+                        d.checked_indices.remove(&idx);
+                    }
                 } else {
-                    d.checked_indices = (0..d.chapters.len()).collect();
+                    for idx in visible {
+                        d.checked_indices.insert(idx);
+                    }
                 }
             }
         }
@@ -141,6 +185,28 @@ fn open_selected_chapter_in_reader(app: &mut AppState, worker: &TuiWorker) {
         return;
     }
 
+    // Pass only the currently filtered chapters (in original newest-first order) to the reader
+    // so Next/Prev chapter stays within the selected scanlator group.
+    let mut filtered_indices = detail.visible_chapter_indices();
+    if detail.chapters_asc {
+        filtered_indices.reverse();
+    }
+    if filtered_indices.is_empty() {
+        app.status_line = "No chapters available to read.".to_string();
+        return;
+    }
+    let selected_real_idx = detail
+        .chapter_index_at(detail.selected_chapter_idx)
+        .unwrap_or(filtered_indices[0]);
+    let initial_chapter_idx = filtered_indices
+        .iter()
+        .position(|&idx| idx == selected_real_idx)
+        .unwrap_or(0);
+    let chapters: Vec<_> = filtered_indices
+        .into_iter()
+        .filter_map(|idx| detail.chapters.get(idx).cloned())
+        .collect();
+
     let manga_dir = app
         .output_root
         .join(sanitize_path_component(&detail.manga.title));
@@ -149,8 +215,8 @@ fn open_selected_chapter_in_reader(app: &mut AppState, worker: &TuiWorker) {
         source_name: format!("{} ({})", detail.source.name, detail.source.lang),
         source_base_url: detail.source.base_url.clone(),
         manga: detail.manga.clone(),
-        chapters: detail.chapters.clone(),
-        initial_chapter_idx: detail.selected_chapter_idx,
+        chapters,
+        initial_chapter_idx,
         start_in_reader: true,
         local_manga_dir: Some(manga_dir),
     };
@@ -162,8 +228,8 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
         return;
     };
     let mut indices: Vec<usize> = if detail.checked_indices.is_empty() {
-        if detail.selected_chapter_idx < detail.chapters.len() {
-            vec![detail.selected_chapter_idx]
+        if let Some(idx) = detail.chapter_index_at(detail.selected_chapter_idx) {
+            vec![idx]
         } else {
             return;
         }

@@ -248,12 +248,12 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("j/k", "move"),
             ("Enter", "read"),
             ("Space", "select"),
+            ("s", "sort"),
+            ("f", "filter"),
             ("a", "all"),
             ("r", "range"),
             ("d", "download"),
-            ("J/K", "synopsis"),
             ("Esc", "back"),
-            ("t", "theme"),
             ("q", "quit"),
         ],
         ActiveTab::Browse if app.browse_mode == BrowseMode::GlobalSearch => &[
@@ -264,7 +264,6 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("e", "all"),
             ("g", "search"),
             ("s", "source"),
-            ("t", "theme"),
             ("q", "quit"),
         ],
         ActiveTab::Browse => &[
@@ -278,7 +277,6 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("p", "popular"),
             ("L", "latest"),
             ("n/b", "page"),
-            ("t", "theme"),
             ("q", "quit"),
         ],
         ActiveTab::Extensions => &[
@@ -291,13 +289,11 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("u/U", "update"),
             ("x", "remove"),
             ("R", "sync"),
-            ("t", "theme"),
             ("q", "quit"),
         ],
         ActiveTab::Downloads => &[
             ("1-4", "tabs"),
             ("j/k", "select"),
-            ("t", "theme"),
             ("q", "quit"),
         ],
         ActiveTab::Settings => &[

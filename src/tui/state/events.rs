@@ -148,14 +148,18 @@ impl AppState {
                 self.busy = false;
                 let manga = *manga;
                 self.status_line = format!(
-                    "Loaded '{}' ({} chapters). Space: select, r: range, d: download, Esc: back.",
+                    "Loaded '{}' ({} chapters).",
                     crate::tui::ui::widgets::short_title(&manga.title),
                     chapters.len()
                 );
+                let scanlators = DetailView::collect_scanlators(&chapters);
                 self.detail = Some(DetailView {
                     source,
                     manga,
                     chapters,
+                    chapters_asc: false,
+                    scanlators,
+                    selected_scanlator: None,
                     selected_chapter_idx: 0,
                     checked_indices: BTreeSet::new(),
                     synopsis_scroll: 0,

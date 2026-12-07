@@ -119,9 +119,59 @@ pub struct DetailView {
     pub source: SourceInfo,
     pub manga: Manga,
     pub chapters: Vec<Chapter>,
+    pub chapters_asc: bool,
+    pub scanlators: Vec<String>,
+    pub selected_scanlator: Option<usize>,
     pub selected_chapter_idx: usize,
     pub checked_indices: BTreeSet<usize>,
     pub synopsis_scroll: u16,
+}
+
+impl DetailView {
+    /// Collects unique non-empty scanlator names sorted alphabetically.
+    pub fn collect_scanlators(chapters: &[Chapter]) -> Vec<String> {
+        let mut set: BTreeSet<String> = BTreeSet::new();
+        for ch in chapters {
+            if let Some(scan) = ch.scanlator.as_deref().map(str::trim)
+                && !scan.is_empty()
+            {
+                set.insert(scan.to_string());
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// Returns the active scanlator filter label, or `"All"` when unfiltered.
+    pub fn active_scanlator(&self) -> Option<&str> {
+        self.selected_scanlator
+            .and_then(|i| self.scanlators.get(i))
+            .map(String::as_str)
+    }
+
+    /// Returns the underlying indices in `self.chapters` matching the active scanlator filter,
+    /// ordered according to `self.chapters_asc`.
+    pub fn visible_chapter_indices(&self) -> Vec<usize> {
+        let filter = self.active_scanlator();
+        let mut indices: Vec<usize> = self
+            .chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, ch)| match filter {
+                Some(target) => ch.scanlator.as_deref().map(str::trim) == Some(target),
+                None => true,
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if self.chapters_asc {
+            indices.reverse();
+        }
+        indices
+    }
+
+    /// Maps a visible chapter list row index to the underlying index in `self.chapters`.
+    pub fn chapter_index_at(&self, display_row: usize) -> Option<usize> {
+        self.visible_chapter_indices().get(display_row).copied()
+    }
 }
 
 /// Events delivered from background `tokio` tasks to the TUI render/event loop.

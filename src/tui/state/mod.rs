@@ -144,10 +144,6 @@ impl AppState {
         self.themes[self.theme_idx % self.themes.len()].clone()
     }
 
-    pub fn cycle_theme(&mut self) {
-        self.set_theme_idx(theme::next_index(self.theme_idx, self.themes.len()));
-    }
-
     pub fn set_theme_idx(&mut self, idx: usize) {
         self.theme_idx = idx % self.themes.len();
         let name = self.themes[self.theme_idx].name.clone();

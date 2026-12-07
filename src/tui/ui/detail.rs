@@ -115,24 +115,43 @@ pub fn render_detail_view(
         chunks[1]
     };
 
-    let ch_title = Line::from(vec![
+    let visible_indices = detail.visible_chapter_indices();
+    let sort_label = if detail.chapters_asc { "Asc" } else { "Desc" };
+    let count_label = if detail.active_scanlator().is_some() {
+        format!(
+            "{}/{} shown  {} selected ",
+            visible_indices.len(),
+            detail.chapters.len(),
+            detail.checked_indices.len()
+        )
+    } else {
+        format!(
+            "{} total  {} selected ",
+            detail.chapters.len(),
+            detail.checked_indices.len()
+        )
+    };
+    let mut title_spans = vec![
         Span::styled(" Chapters ", t.heading()),
-        Span::styled(
-            format!(
-                "{} total  {} selected ",
-                detail.chapters.len(),
-                detail.checked_indices.len()
-            ),
-            t.dim(),
-        ),
-    ]);
+        Span::styled(count_label, t.dim()),
+        chip(t, sort_label, t.accent_alt),
+    ];
+    if !detail.scanlators.is_empty() {
+        let (filter_label, filter_color) = match detail.active_scanlator() {
+            Some(name) => (name, t.accent),
+            None => ("All", t.muted),
+        };
+        title_spans.push(Span::raw(" "));
+        title_spans.push(chip(t, filter_label, filter_color));
+    }
+    title_spans.push(Span::raw(" "));
+    let ch_title = Line::from(title_spans);
 
-    let items: Vec<ListItem> = detail
-        .chapters
+    let items: Vec<ListItem> = visible_indices
         .iter()
-        .enumerate()
-        .map(|(idx, ch)| {
-            let checked = detail.checked_indices.contains(&idx);
+        .filter_map(|&real_idx| {
+            let ch = detail.chapters.get(real_idx)?;
+            let checked = detail.checked_indices.contains(&real_idx);
             let mark = if checked {
                 Span::styled("[x] ", Style::default().fg(t.success))
             } else {
@@ -142,7 +161,7 @@ pub fn render_detail_view(
             if let Some(scan) = ch.scanlator.as_deref() {
                 spans.push(Span::styled(format!("   {scan}"), t.dim()));
             }
-            ListItem::new(Line::from(spans))
+            Some(ListItem::new(Line::from(spans)))
         })
         .collect();
 
@@ -154,6 +173,11 @@ pub fn render_detail_view(
         ))
         .highlight_style(t.selected())
         .highlight_symbol(SELECT_SYMBOL);
-    let mut state = ListState::default().with_selected(Some(detail.selected_chapter_idx));
+    let selected = if visible_indices.is_empty() {
+        None
+    } else {
+        Some(detail.selected_chapter_idx.min(visible_indices.len() - 1))
+    };
+    let mut state = ListState::default().with_selected(selected);
     frame.render_stateful_widget(list, chapters_area, &mut state);
 }

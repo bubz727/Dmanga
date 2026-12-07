@@ -59,11 +59,6 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
 
     match key.code {
         KeyCode::Char('q') => return true,
-        KeyCode::Char('t') => {
-            app.cycle_theme();
-            worker.save_config(app.config.clone());
-            return false;
-        }
         KeyCode::Char('1') => {
             app.tab = ActiveTab::Browse;
             return false;

@@ -133,6 +133,10 @@ pub enum BgEvent {
         extensions: Vec<ExtensionEntry>,
         installed: Vec<InstalledExtension>,
     },
+    CatalogSilentlyRefreshed {
+        extensions: Vec<ExtensionEntry>,
+        installed: Vec<InstalledExtension>,
+    },
     InstalledRefreshed(Vec<InstalledExtension>),
     SourcesLoaded {
         pkg: String,

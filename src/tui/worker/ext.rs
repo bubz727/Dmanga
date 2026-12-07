@@ -8,13 +8,24 @@ impl TuiWorker {
         let store = Arc::clone(&self.store);
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let catalog_res = if force_sync {
-                match store.sync().await {
+            let (catalog_res, loaded_from_cache) = if force_sync {
+                let res = match store.sync().await {
                     Ok(_) => store.load_catalog().await,
                     Err(e) => Err(e),
-                }
+                };
+                (res, false)
             } else {
-                store.load_or_sync_catalog().await
+                match store.load_catalog().await {
+                    Ok(index) => (Ok(index), true),
+                    Err(crate::error::DmangaError::CatalogNotSynced) => {
+                        let res = match store.sync().await {
+                            Ok(_) => store.load_catalog().await,
+                            Err(e) => Err(e),
+                        };
+                        (res, false)
+                    }
+                    Err(e) => (Err(e), false),
+                }
             };
             match catalog_res {
                 Ok(index) => {
@@ -27,6 +38,24 @@ impl TuiWorker {
                         extensions: index.extension_list.extensions,
                         installed,
                     });
+
+                    // Silently refresh the cached catalog in the background using ETag so
+                    // stale GitHub release tags in `jarUrl` are kept fresh without slowing startup.
+                    if loaded_from_cache
+                        && let Ok(report) = store.sync().await
+                        && report.updated
+                        && let Ok(fresh_index) = store.load_catalog().await
+                    {
+                        let fresh_installed = store
+                            .load_installed()
+                            .await
+                            .map(|r| r.extensions.into_values().collect())
+                            .unwrap_or_default();
+                        let _ = tx.send(BgEvent::CatalogSilentlyRefreshed {
+                            extensions: fresh_index.extension_list.extensions,
+                            installed: fresh_installed,
+                        });
+                    }
                 }
                 Err(e) => {
                     let _ = tx.send(BgEvent::Error(e.to_string()));
@@ -47,9 +76,14 @@ impl TuiWorker {
                         ext.name, ext.version_name
                     )));
                     if let Ok(reg) = store.load_installed().await {
-                        let _ = tx.send(BgEvent::InstalledRefreshed(
-                            reg.extensions.into_values().collect(),
-                        ));
+                        let installed: Vec<_> = reg.extensions.into_values().collect();
+                        if let Ok(index) = store.load_catalog().await {
+                            let _ = tx.send(BgEvent::CatalogSilentlyRefreshed {
+                                extensions: index.extension_list.extensions,
+                                installed: installed.clone(),
+                            });
+                        }
+                        let _ = tx.send(BgEvent::InstalledRefreshed(installed));
                     }
                 }
                 Err(e) => {
@@ -99,9 +133,14 @@ impl TuiWorker {
                 Ok(removed) => {
                     let _ = tx.send(BgEvent::Status(format!("Removed {}.", removed.name)));
                     if let Ok(reg) = store.load_installed().await {
-                        let _ = tx.send(BgEvent::InstalledRefreshed(
-                            reg.extensions.into_values().collect(),
-                        ));
+                        let installed: Vec<_> = reg.extensions.into_values().collect();
+                        if let Ok(index) = store.load_catalog().await {
+                            let _ = tx.send(BgEvent::CatalogSilentlyRefreshed {
+                                extensions: index.extension_list.extensions,
+                                installed: installed.clone(),
+                            });
+                        }
+                        let _ = tx.send(BgEvent::InstalledRefreshed(installed));
                     }
                 }
                 Err(e) => {

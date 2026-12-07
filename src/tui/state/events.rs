@@ -26,6 +26,14 @@ impl AppState {
                     self.installed.len()
                 );
             }
+            BgEvent::CatalogSilentlyRefreshed {
+                extensions,
+                installed,
+            } => {
+                self.catalog = extensions;
+                self.installed = installed;
+                self.clamp_selections();
+            }
             BgEvent::InstalledRefreshed(installed) => {
                 self.busy = false;
                 self.installed = installed;

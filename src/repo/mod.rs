@@ -51,6 +51,14 @@ impl ExtensionStore {
         })
     }
 
+    /// Creates an [ExtensionStore] pointing at a custom catalog URL (used in tests).
+    #[cfg(test)]
+    pub(crate) fn with_index_url(paths: AppPaths, index_url: String) -> Result<Self> {
+        let mut store = Self::new(paths)?;
+        store.index_url = index_url;
+        Ok(store)
+    }
+
     pub fn paths(&self) -> &AppPaths {
         &self.paths
     }
@@ -137,7 +145,7 @@ impl ExtensionStore {
         let entry = index
             .find_by_pkg_or_name(pkg_or_name)
             .ok_or_else(|| DmangaError::ExtensionNotFound(pkg_or_name.to_string()))?;
-        self.download_and_register(entry).await
+        self.download_and_register_with_resync(entry).await
     }
 
     /// Updates a specific installed extension, or all installed extensions when `pkg_or_name` is `None`.
@@ -246,7 +254,33 @@ impl ExtensionStore {
             .copied()
             .unwrap_or(matches[0]);
 
-        self.download_and_register(chosen).await
+        self.download_and_register_with_resync(chosen).await
+    }
+
+    /// Downloads an extension `.jar` and retries once after refreshing `index.json` if the
+    /// cached `jarUrl` returns `404 Not Found`.
+    ///
+    /// Keiyoushi rotates GitHub release tags on every repository build, which invalidates old
+    /// `jarUrl` links in a stale local catalog.
+    async fn download_and_register_with_resync(
+        &self,
+        entry: &ExtensionEntry,
+    ) -> Result<InstalledExtension> {
+        match self.download_and_register(entry).await {
+            Ok(ext) => Ok(ext),
+            Err(err) if is_http_not_found(&err) => {
+                let report = self.sync().await?;
+                if !report.updated {
+                    return Err(err);
+                }
+                let refreshed = self.load_catalog().await?;
+                let fresh_entry = refreshed
+                    .find_by_pkg_or_name(&entry.package_name)
+                    .ok_or_else(|| DmangaError::ExtensionNotFound(entry.package_name.clone()))?;
+                self.download_and_register(fresh_entry).await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn download_and_register(&self, entry: &ExtensionEntry) -> Result<InstalledExtension> {
@@ -297,6 +331,10 @@ impl ExtensionStore {
     }
 }
 
+fn is_http_not_found(err: &DmangaError) -> bool {
+    matches!(err, DmangaError::Http(http_err) if http_err.status() == Some(StatusCode::NOT_FOUND))
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
@@ -340,5 +378,115 @@ mod tests {
             loaded.extensions["eu.kanade.tachiyomi.extension.all.mangadex"].version_code,
             106006
         );
+    }
+
+    #[tokio::test]
+    async fn install_auto_resyncs_on_stale_jar_404() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+
+        let stale_index = format!(
+            r#"{{
+                "name": "Keiyoushi",
+                "extensionList": {{
+                    "extensions": [{{
+                        "name": "DemoExt",
+                        "packageName": "eu.kanade.tachiyomi.extension.en.demo",
+                        "versionCode": "1",
+                        "versionName": "1.6.1",
+                        "extensionLib": "1.6",
+                        "resources": {{
+                            "jarUrl": "{base_url}/releases/old-tag/demo.jar"
+                        }},
+                        "sources": [{{
+                            "id": "1",
+                            "name": "Demo",
+                            "language": "en",
+                            "homeUrl": "https://demo.example"
+                        }}]
+                    }}]
+                }}
+            }}"#
+        );
+        let fresh_index = format!(
+            r#"{{
+                "name": "Keiyoushi",
+                "extensionList": {{
+                    "extensions": [{{
+                        "name": "DemoExt",
+                        "packageName": "eu.kanade.tachiyomi.extension.en.demo",
+                        "versionCode": "2",
+                        "versionName": "1.6.2",
+                        "extensionLib": "1.6",
+                        "resources": {{
+                            "jarUrl": "{base_url}/releases/new-tag/demo.jar"
+                        }},
+                        "sources": [{{
+                            "id": "1",
+                            "name": "Demo",
+                            "language": "en",
+                            "homeUrl": "https://demo.example"
+                        }}]
+                    }}]
+                }}
+            }}"#
+        );
+
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+
+                let (status, content_type, body): (&str, &str, Vec<u8>) = match path {
+                    "/releases/old-tag/demo.jar" => {
+                        ("404 Not Found", "text/plain", b"Not Found".to_vec())
+                    }
+                    "/index.json" => (
+                        "200 OK",
+                        "application/json",
+                        fresh_index.as_bytes().to_vec(),
+                    ),
+                    "/releases/new-tag/demo.jar" => (
+                        "200 OK",
+                        "application/java-archive",
+                        b"PK\x03\x04dummy-jar-payload".to_vec(),
+                    ),
+                    _ => ("404 Not Found", "text/plain", b"Not Found".to_vec()),
+                };
+
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                sock.write_all(header.as_bytes()).await.unwrap();
+                sock.write_all(&body).await.unwrap();
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(tmp.path().to_path_buf());
+        paths.ensure_dirs().await.unwrap();
+        write_atomic(&paths.index_json(), stale_index.as_bytes())
+            .await
+            .unwrap();
+
+        let store = ExtensionStore::with_index_url(paths, format!("{base_url}/index.json"))
+            .unwrap();
+        let installed = store.install("DemoExt").await.unwrap();
+        assert_eq!(installed.version_code, 2);
+        assert_eq!(installed.version_name, "1.6.2");
+
+        server.await.unwrap();
     }
 }

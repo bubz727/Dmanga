@@ -89,7 +89,7 @@ pub fn handle_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) -> bool
             }
         }
         ActiveTab::Extensions => handle_extensions_key(app, worker, key),
-        ActiveTab::Downloads => handle_downloads_key(app, key),
+        ActiveTab::Downloads => handle_downloads_key(app, worker, key),
         ActiveTab::Settings => handle_settings_key(app, worker, key),
     }
     false
@@ -168,7 +168,7 @@ fn handle_extensions_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
     }
 }
 
-fn handle_downloads_key(app: &mut AppState, key: KeyEvent) {
+fn handle_downloads_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => {
             if !app.jobs.is_empty() {
@@ -177,6 +177,101 @@ fn handle_downloads_key(app: &mut AppState, key: KeyEvent) {
         }
         KeyCode::Char('k') | KeyCode::Up => {
             app.selected_job_idx = app.selected_job_idx.saturating_sub(1);
+        }
+        KeyCode::Char(' ') => {
+            if let Some(job) = app.jobs.get(app.selected_job_idx) {
+                let id = job.id;
+                if !app.selected_job_ids.remove(&id) {
+                    app.selected_job_ids.insert(id);
+                }
+            }
+        }
+        KeyCode::Char('a') => {
+            if !app.jobs.is_empty() {
+                let all_selected = app
+                    .jobs
+                    .iter()
+                    .all(|j| app.selected_job_ids.contains(&j.id));
+                if all_selected {
+                    app.selected_job_ids.clear();
+                } else {
+                    app.selected_job_ids = app.jobs.iter().map(|j| j.id).collect();
+                }
+            }
+        }
+        KeyCode::Char('c') => {
+            let target_ids: Vec<u64> = if app.selected_job_ids.is_empty() {
+                app.jobs
+                    .get(app.selected_job_idx)
+                    .map(|j| vec![j.id])
+                    .unwrap_or_default()
+            } else {
+                app.selected_job_ids.iter().copied().collect()
+            };
+
+            let mut to_cancel = Vec::new();
+            for job in &mut app.jobs {
+                if target_ids.contains(&job.id)
+                    && matches!(
+                        job.status,
+                        crate::tui::state::JobStatus::Queued
+                            | crate::tui::state::JobStatus::FetchingPages
+                            | crate::tui::state::JobStatus::Downloading
+                    )
+                {
+                    job.status = crate::tui::state::JobStatus::Cancelled;
+                    to_cancel.push((job.id, job.chapter_dir.clone(), job.output_dir.clone()));
+                }
+            }
+
+            if to_cancel.is_empty() {
+                app.status_line = "No active or queued job selected to cancel.".to_string();
+            } else {
+                let count = to_cancel.len();
+                for (id, _, _) in &to_cancel {
+                    app.selected_job_ids.remove(id);
+                }
+                worker.cancel_downloads(to_cancel);
+                app.status_line = format!("Cancelled {count} download job(s) and cleaned up files.");
+            }
+        }
+        KeyCode::Char('x') => {
+            let target_ids: Vec<u64> = if app.selected_job_ids.is_empty() {
+                app.jobs
+                    .get(app.selected_job_idx)
+                    .map(|j| vec![j.id])
+                    .unwrap_or_default()
+            } else {
+                app.selected_job_ids.iter().copied().collect()
+            };
+
+            let mut to_cancel = Vec::new();
+            let before = app.jobs.len();
+            app.jobs.retain(|job| {
+                if !target_ids.contains(&job.id) {
+                    return true;
+                }
+                if matches!(
+                    job.status,
+                    crate::tui::state::JobStatus::Queued
+                        | crate::tui::state::JobStatus::FetchingPages
+                        | crate::tui::state::JobStatus::Downloading
+                ) {
+                    to_cancel.push((job.id, job.chapter_dir.clone(), job.output_dir.clone()));
+                }
+                false
+            });
+            let removed = before.saturating_sub(app.jobs.len());
+            for id in &target_ids {
+                app.selected_job_ids.remove(id);
+            }
+            if !to_cancel.is_empty() {
+                worker.cancel_downloads(to_cancel);
+            }
+            app.clamp_selections();
+            if removed > 0 {
+                app.status_line = format!("Removed {removed} job(s) from queue.");
+            }
         }
         _ => {}
     }

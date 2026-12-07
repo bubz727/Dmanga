@@ -270,6 +270,7 @@ fn enqueue_checked_chapters(app: &mut AppState, worker: &TuiWorker) {
                 skipped_pages: 0,
                 failed_pages: 0,
                 status: JobStatus::Queued,
+                chapter_dir: chapter_dir.clone(),
                 output_dir: display_path,
             });
             worker.enqueue_download(

@@ -21,7 +21,7 @@ impl AppState {
                 self.installed = installed;
                 self.clamp_selections();
                 self.status_line = format!(
-                    "Ready: {} catalog extensions, {} installed. Press '?' or see footer shortcuts.",
+                    "Ready: {} catalog extensions, {} installed.",
                     self.catalog.len(),
                     self.installed.len()
                 );
@@ -166,7 +166,9 @@ impl AppState {
                 });
             }
             BgEvent::JobStatus { job_id, status } => {
-                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id)
+                    && !matches!(job.status, JobStatus::Cancelled)
+                {
                     job.status = status;
                 }
             }
@@ -175,7 +177,9 @@ impl AppState {
                 done,
                 total,
             } => {
-                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id)
+                    && !matches!(job.status, JobStatus::Cancelled)
+                {
                     job.done_pages = done;
                     job.total_pages = total;
                     job.status = JobStatus::Downloading;
@@ -188,7 +192,9 @@ impl AppState {
                 failed,
                 total,
             } => {
-                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id)
+                    && !matches!(job.status, JobStatus::Cancelled)
+                {
                     job.done_pages = downloaded + skipped;
                     job.total_pages = total;
                     job.skipped_pages = skipped;

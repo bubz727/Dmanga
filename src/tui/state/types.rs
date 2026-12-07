@@ -79,6 +79,7 @@ pub enum JobStatus {
     FetchingPages,
     Downloading,
     Done,
+    Cancelled,
     Failed(String),
 }
 
@@ -93,6 +94,7 @@ pub struct DownloadJob {
     pub skipped_pages: usize,
     pub failed_pages: usize,
     pub status: JobStatus,
+    pub chapter_dir: PathBuf,
     pub output_dir: PathBuf,
 }
 

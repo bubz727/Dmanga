@@ -2,9 +2,11 @@ mod browse;
 mod download;
 mod ext;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use tokio::sync::{Semaphore, mpsc};
+use tokio::task::AbortHandle;
 
 use crate::bridge::provider::KeiyoushiJvmProvider;
 use crate::downloader::Downloader;
@@ -21,6 +23,7 @@ pub struct TuiWorker {
     pub(super) downloader: Arc<Downloader>,
     pub(super) tx: mpsc::UnboundedSender<BgEvent>,
     pub(super) chapter_limiter: RwLock<Arc<Semaphore>>,
+    pub(super) download_tasks: Arc<Mutex<HashMap<u64, AbortHandle>>>,
     readers: Arc<Mutex<Vec<ReaderHandle>>>,
 }
 
@@ -39,6 +42,7 @@ impl TuiWorker {
             downloader,
             tx,
             chapter_limiter: RwLock::new(Arc::new(Semaphore::new(permits))),
+            download_tasks: Arc::new(Mutex::new(HashMap::new())),
             readers: Arc::new(Mutex::new(Vec::new())),
         }
     }

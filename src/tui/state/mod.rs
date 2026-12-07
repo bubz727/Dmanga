@@ -60,6 +60,7 @@ pub struct AppState {
     // Downloads tab state
     pub jobs: Vec<DownloadJob>,
     pub selected_job_idx: usize,
+    pub selected_job_ids: BTreeSet<u64>,
     pub next_job_id: u64,
     pub output_root: PathBuf,
 
@@ -129,6 +130,7 @@ impl AppState {
 
             jobs: Vec::new(),
             selected_job_idx: 0,
+            selected_job_ids: BTreeSet::new(),
             next_job_id: 1,
             output_root,
 

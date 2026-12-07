@@ -26,7 +26,7 @@ pub fn render(frame: &mut Frame, app: &AppState) {
     frame.render_widget(Clear, frame.area());
     frame.render_widget(Block::default().style(t.base()), frame.area());
 
-    let show_breadcrumb = app.tab != ActiveTab::Settings;
+    let show_breadcrumb = app.tab == ActiveTab::Browse;
     let header_height = if show_breadcrumb { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -184,24 +184,7 @@ fn breadcrumb(app: &AppState, t: &Theme) -> Line<'static> {
                 }
             }
         }
-        ActiveTab::Extensions => {
-            parts.push("Extensions".to_string());
-            parts.push(format!(
-                "{} / {}",
-                app.active_lang_filter(),
-                app.ext_filter_mode.label()
-            ));
-        }
-        ActiveTab::Downloads => {
-            parts.push("Downloads".to_string());
-            if let Some(job) = app.jobs.get(app.selected_job_idx) {
-                parts.push(job.manga_title.clone());
-            }
-        }
-        ActiveTab::Settings => {
-            parts.push("Settings".to_string());
-            parts.push(app.theme().name.to_string());
-        }
+        ActiveTab::Extensions | ActiveTab::Downloads | ActiveTab::Settings => {}
     }
     let last = parts.len().saturating_sub(1);
     let mut spans = vec![Span::raw(" ")];
@@ -286,14 +269,18 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("l", "lang"),
             ("f", "view"),
             ("Enter", "install"),
-            ("u/U", "update"),
+            ("u", "update"),
             ("x", "remove"),
             ("R", "sync"),
             ("q", "quit"),
         ],
         ActiveTab::Downloads => &[
             ("1-4", "tabs"),
-            ("j/k", "select"),
+            ("j/k", "move"),
+            ("Space", "select"),
+            ("a", "all"),
+            ("c", "cancel"),
+            ("x", "clear"),
             ("q", "quit"),
         ],
         ActiveTab::Settings => &[

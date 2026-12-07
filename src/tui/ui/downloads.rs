@@ -24,6 +24,7 @@ fn job_color(t: &Theme, status: &JobStatus) -> Color {
         JobStatus::FetchingPages => t.accent_alt,
         JobStatus::Downloading => t.accent,
         JobStatus::Done => t.success,
+        JobStatus::Cancelled => t.warning,
         JobStatus::Failed(_) => t.error,
     }
 }
@@ -87,10 +88,23 @@ pub fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area:
                         job.failed_pages
                     ),
                 ),
+                JobStatus::Cancelled => (
+                    "\u{25cf} cancelled".to_string(),
+                    "cleaned up".to_string(),
+                ),
                 JobStatus::Failed(err) => ("\u{25cf} failed".to_string(), err.clone()),
             };
+            let checked = app.selected_job_ids.contains(&job.id);
+            let mark = if checked {
+                Span::styled("[x] ", Style::default().fg(t.success))
+            } else {
+                Span::styled("[ ] ", t.dim())
+            };
             Row::new(vec![
-                Cell::from(format!("#{}", job.id)).style(t.dim()),
+                Cell::from(Line::from(vec![
+                    mark,
+                    Span::styled(format!("#{}", job.id), t.dim()),
+                ])),
                 Cell::from(Line::from(vec![
                     Span::raw(job.manga_title.clone()),
                     Span::styled(format!("  {}", job.chapter_name), t.dim()),
@@ -102,11 +116,26 @@ pub fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area:
         })
         .collect();
 
+    let selected_count = app.selected_job_ids.len();
+    let subtitle = if selected_count > 0 {
+        format!(
+            "{} jobs, {} active, {} selected ",
+            app.jobs.len(),
+            app.active_job_count(),
+            selected_count
+        )
+    } else {
+        format!(
+            "{} jobs, {} active ",
+            app.jobs.len(),
+            app.active_job_count()
+        )
+    };
     let table = Table::new(
         rows,
         [
-            Constraint::Length(5),
-            Constraint::Percentage(36),
+            Constraint::Length(9),
+            Constraint::Percentage(35),
             Constraint::Length(18),
             Constraint::Length(15),
             Constraint::Min(10),
@@ -116,14 +145,7 @@ pub fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area:
         t,
         Line::from(vec![
             Span::styled(" Download Queue ", t.heading()),
-            Span::styled(
-                format!(
-                    "{} jobs, {} active ",
-                    app.jobs.len(),
-                    app.active_job_count()
-                ),
-                t.dim(),
-            ),
+            Span::styled(subtitle, t.dim()),
         ]),
         true,
     ))

@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 use tokio::process::Command;
 
-use crate::bridge::{JvmSidecar, discover_java_binary, discover_runner_jar};
+use crate::providers::keiyoushi::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
 use crate::cli::commands::update::{VersionCheck, check_version_quick};
 use crate::cli::ui::spinner::Spinner;
@@ -110,7 +110,7 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
             jar.display()
         ),
         None => println!(
-            "{fail} {} dmanga-runner.jar not found (build with 'runner/gradlew shadowJar' or pass --runner-jar)",
+            "{fail} {} dmanga-runner.jar not found (build with 'engines/keiyoushi/gradlew shadowJar' or pass --runner-jar)",
             cyan("Runner JAR     :")
         ),
     }

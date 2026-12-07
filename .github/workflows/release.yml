@@ -20,14 +20,14 @@ jobs:
           java-version: 17
           cache: gradle
       - name: Test and build fat JAR
-        working-directory: runner
+        working-directory: engines/keiyoushi
         run: |
           chmod +x gradlew
           ./gradlew test shadowJar --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: dmanga-runner-jar
-          path: runner/build/libs/dmanga-runner.jar
+          path: engines/keiyoushi/build/libs/dmanga-runner.jar
 
   package:
     name: Package (${{ matrix.bundle }})
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: dmanga-runner-jar
-          path: runner/build/libs
+          path: engines/keiyoushi/build/libs
 
       - name: Build release bundle (Windows)
         if: runner.os == 'Windows'
@@ -81,7 +81,7 @@ jobs:
           mkdir -p "dist/${BUNDLE}"
           cp target/release/dmanga "dist/${BUNDLE}/dmanga"
           chmod +x "dist/${BUNDLE}/dmanga"
-          cp runner/build/libs/dmanga-runner.jar "dist/${BUNDLE}/dmanga-runner.jar"
+          cp engines/keiyoushi/build/libs/dmanga-runner.jar "dist/${BUNDLE}/dmanga-runner.jar"
           jlink \
             --add-modules java.base,java.desktop,java.logging,java.naming,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.unsupported \
             --strip-debug --no-man-pages --no-header-files --compress=2 \

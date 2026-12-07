@@ -30,10 +30,10 @@ cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 
 # 2. Build Kotlin/JVM sidecar fat JAR
-$runnerJar = Join-Path $repoRoot "runner\build\libs\dmanga-runner.jar"
+$runnerJar = Join-Path $repoRoot "engines\keiyoushi\build\libs\dmanga-runner.jar"
 if (-not $SkipRunner) {
     Write-Host "[2/4] Building dmanga-runner.jar..." -ForegroundColor Gray
-    Push-Location (Join-Path $repoRoot "runner")
+    Push-Location (Join-Path $repoRoot "engines\keiyoushi")
     try {
         .\gradlew.bat shadowJar --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "gradlew shadowJar failed" }

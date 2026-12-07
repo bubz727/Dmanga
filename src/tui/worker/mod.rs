@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::downloader::Downloader;
 use crate::reader::launch::open_reader_window;
 use crate::reader::{ReaderHandle, ReaderSessionConfig, start_reader_server};

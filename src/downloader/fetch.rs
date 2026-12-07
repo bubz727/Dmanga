@@ -10,7 +10,7 @@ use crate::cdp::cookies::CookieStore;
 use crate::downloader::export::{ImageFormat, convert_image_bytes};
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::catalog::normalize_host;
 use crate::utils::image::detect_image_extension;
 

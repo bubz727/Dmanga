@@ -58,7 +58,7 @@ jobs:
           java-version: 17
           cache: gradle
       - name: Test and build shadowJar
-        working-directory: runner
+        working-directory: engines/keiyoushi
         run: |
           chmod +x gradlew
           ./gradlew test shadowJar --no-daemon

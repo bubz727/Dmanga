@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use crate::downloader::DownloadConfig;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::reader::ReaderState;
 use crate::reader::pages::{ChapterPagesSource, scan_local_chapter_images};
 use crate::utils::naming::format_chapter_folder;

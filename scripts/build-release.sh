@@ -41,13 +41,13 @@ echo "[1/4] Building Rust binary (--release)..."
 cargo build --release
 
 echo "[2/4] Building dmanga-runner.jar..."
-(cd "${REPO_ROOT}/runner" && ./gradlew shadowJar --no-daemon)
+(cd "${REPO_ROOT}/engines/keiyoushi" && ./gradlew shadowJar --no-daemon)
 
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR"
 cp "${REPO_ROOT}/target/release/dmanga" "${STAGE_DIR}/dmanga"
 chmod +x "${STAGE_DIR}/dmanga"
-cp "${REPO_ROOT}/runner/build/libs/dmanga-runner.jar" "${STAGE_DIR}/dmanga-runner.jar"
+cp "${REPO_ROOT}/engines/keiyoushi/build/libs/dmanga-runner.jar" "${STAGE_DIR}/dmanga-runner.jar"
 
 echo "[3/4] Creating minimal JRE via jlink..."
 MODULES="java.base,java.desktop,java.logging,java.naming,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.unsupported"

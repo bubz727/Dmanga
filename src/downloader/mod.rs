@@ -16,7 +16,7 @@ use crate::downloader::fetch::{
 };
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::utils::image::detect_image_extension;
 use crate::utils::naming::format_page_stem;
 

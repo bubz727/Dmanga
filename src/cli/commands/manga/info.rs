@@ -3,13 +3,13 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::cli::commands::manga::{pick_source, resolve_manga_details, spawn_sidecar};
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::style::{bold, bold_yellow, cyan, dim, green, red, yellow};
 use crate::cli::ui::table::print_table;
 use crate::model::{Manga, MangaStatus, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::repo::ExtensionStore;
 
 pub async fn handle_info(

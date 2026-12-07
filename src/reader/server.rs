@@ -5,7 +5,7 @@ use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::reader::ReaderState;
 use crate::reader::download::{ChapterDownloadStatus, enqueue_chapter_download};
 use crate::reader::pages::{

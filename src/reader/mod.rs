@@ -16,7 +16,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 use crate::downloader::Downloader;
 use crate::error::{DmangaError, Result};
 use crate::model::{Chapter, Manga};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::reader::download::{ChapterDownloadStatus, detect_initial_downloads};
 use crate::reader::pages::{ChapterPagesSource, ImageCache};
 use crate::reader::server::handle_connection;

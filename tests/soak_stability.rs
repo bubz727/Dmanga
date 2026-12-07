@@ -7,7 +7,7 @@ use dmanga::cdp::cookies::CookieStore;
 use dmanga::downloader::{DownloadConfig, Downloader};
 use dmanga::error::{DmangaError, Result};
 use dmanga::model::{Chapter, FilterItem, Manga, MangaStatus, MangasPage, Page, SourceInfo};
-use dmanga::provider::ExtensionProvider;
+use dmanga::providers::ExtensionProvider;
 use dmanga::reader::{ReaderSessionConfig, start_reader_server};
 
 /// Simulated flaky provider that fails the first attempt for every 5th page to verify

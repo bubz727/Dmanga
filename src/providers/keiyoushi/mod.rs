@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-use crate::bridge::protocol::{PingResult, RpcRequest, RpcResponse};
+use crate::providers::keiyoushi::protocol::{PingResult, RpcRequest, RpcResponse};
 use crate::cdp::CdpController;
 use crate::error::{DmangaError, Result};
 
@@ -41,7 +41,7 @@ pub fn discover_runner_jar() -> Option<PathBuf> {
         }
     }
 
-    let dev_path = PathBuf::from("runner/build/libs/dmanga-runner.jar");
+    let dev_path = PathBuf::from("engines/keiyoushi/build/libs/dmanga-runner.jar");
     if dev_path.is_file() {
         return Some(dev_path);
     }

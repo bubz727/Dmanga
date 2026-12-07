@@ -3,13 +3,13 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::bridge::JvmSidecar;
-use crate::bridge::protocol::{
+use crate::providers::keiyoushi::JvmSidecar;
+use crate::providers::keiyoushi::protocol::{
     ChaptersResult, FetchImageResult, FiltersResult, LoadExtResult, PagesResult,
 };
 use crate::error::Result;
 use crate::model::{Chapter, FilterItem, Manga, MangasPage, Page, SourceInfo};
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 
 /// Keiyoushi extension backend implemented over [JvmSidecar].
 pub struct KeiyoushiJvmProvider {

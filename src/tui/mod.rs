@@ -20,8 +20,8 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use crate::bridge::provider::KeiyoushiJvmProvider;
-use crate::bridge::{JvmSidecar, discover_runner_jar};
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::downloader::Downloader;

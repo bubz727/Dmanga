@@ -1,10 +1,9 @@
-pub mod bridge;
 pub mod cdp;
 pub mod cli;
 pub mod downloader;
 pub mod error;
 pub mod model;
-pub mod provider;
+pub mod providers;
 pub mod reader;
 pub mod repo;
 pub mod tui;

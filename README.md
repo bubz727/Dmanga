@@ -61,8 +61,8 @@ curl -fsSL https://raw.githubusercontent.com/bubz727/Dmanga/main/uninstall.sh | 
 ### Quick Start
 
 ```bash
-# 1. Build the Kotlin/JVM sidecar runner
-cd runner && ./gradlew shadowJar && cd ..   # Windows: .\gradlew.bat shadowJar
+# 1. Build the Keiyoushi Kotlin/JVM sidecar engine
+cd engines/keiyoushi && ./gradlew shadowJar && cd ../..   # Windows: .\gradlew.bat shadowJar
 
 # 2. Verify environment
 cargo run -- doctor

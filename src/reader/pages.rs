@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
-use crate::provider::ExtensionProvider;
+use crate::providers::ExtensionProvider;
 use crate::reader::ReaderState;
 use crate::utils::image::detect_image_extension;
 use crate::utils::naming::format_chapter_folder;

@@ -455,27 +455,31 @@ fn apply_bundle(payload_dir: &Path, install_dir: &Path, current_exe: &Path) -> R
         std::fs::rename(&staged, current_exe)?;
     }
 
-    // 2. Replace sidecar/engine bundle artifacts if included in bundle.
-    for artifact in [
-        "keiyoushi-engine.jar",
-        "dmanga-runner.jar",
-        "haruneko-engine.js",
-        "haruneko-catalog.json",
-    ] {
-        let new_file = payload_dir.join(artifact);
-        if new_file.is_file() {
-            let staged_file = install_dir.join(format!("{artifact}.new"));
-            let target_file = install_dir.join(artifact);
-            std::fs::copy(&new_file, &staged_file)?;
-            if target_file.exists() {
-                let _ = std::fs::remove_file(&target_file);
-            }
-            std::fs::rename(&staged_file, &target_file)?;
-            if artifact == "keiyoushi-engine.jar" {
-                let legacy_jar = install_dir.join("dmanga-runner.jar");
-                if legacy_jar.is_file() {
-                    let _ = std::fs::remove_file(&legacy_jar);
-                }
+    // 2. Replace all sibling top-level files from the release bundle (engines, catalogs, etc.)
+    // dynamically so future releases with new or renamed sidecar artifacts are always copied.
+    let exe_name = new_exe.file_name().map(|n| n.to_os_string());
+    for entry in std::fs::read_dir(payload_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        if exe_name.as_ref() == Some(&file_name) {
+            continue;
+        }
+        let name_str = file_name.to_string_lossy();
+        let staged_file = install_dir.join(format!("{name_str}.new"));
+        let target_file = install_dir.join(&file_name);
+        std::fs::copy(&path, &staged_file)?;
+        if target_file.exists() {
+            let _ = std::fs::remove_file(&target_file);
+        }
+        std::fs::rename(&staged_file, &target_file)?;
+        if name_str == "keiyoushi-engine.jar" {
+            let legacy_jar = install_dir.join("dmanga-runner.jar");
+            if legacy_jar.is_file() {
+                let _ = std::fs::remove_file(&legacy_jar);
             }
         }
     }

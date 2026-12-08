@@ -135,8 +135,9 @@ pub fn run_search_picker(query: &str, mut groups: Vec<SearchGroup>) -> Result<Pi
                     Some(RowKind::Manga(gi, _)) => {
                         groups[*gi].expanded = false;
                         // Jump selection back to the parent group header.
-                        if let Some(pos) =
-                            flatten_rows(&groups).iter().position(|r| *r == RowKind::Group(*gi))
+                        if let Some(pos) = flatten_rows(&groups)
+                            .iter()
+                            .position(|r| *r == RowKind::Group(*gi))
                         {
                             selected = pos;
                         }
@@ -259,7 +260,11 @@ fn render_picker(
 
     let name_width = groups
         .iter()
-        .map(|g| format!("{} ({})", g.source.name, g.source.lang).chars().count())
+        .map(|g| {
+            format!("{} ({})", g.source.name, g.source.lang)
+                .chars()
+                .count()
+        })
         .max()
         .unwrap_or(16)
         .min(34);
@@ -331,12 +336,7 @@ fn render_picker(
 
     if rows.len() > max_visible {
         lines.push(dim(&truncate_line(
-            &format!(
-                "  showing {}-{} of {}",
-                scroll_offset + 1,
-                end,
-                rows.len()
-            ),
+            &format!("  showing {}-{} of {}", scroll_offset + 1, end, rows.len()),
             max_cols,
         )));
     }
@@ -459,6 +459,9 @@ mod tests {
         assert_eq!(parse_chapter_prompt(""), (None, None));
         assert_eq!(parse_chapter_prompt("all"), (None, None));
         assert_eq!(parse_chapter_prompt("latest 5"), (None, Some(5)));
-        assert_eq!(parse_chapter_prompt("1-10,14.5"), (Some("1-10,14.5".to_string()), None));
+        assert_eq!(
+            parse_chapter_prompt("1-10,14.5"),
+            (Some("1-10,14.5".to_string()), None)
+        );
     }
 }

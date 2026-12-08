@@ -88,10 +88,9 @@ pub fn render_downloads_view(frame: &mut Frame, app: &AppState, t: &Theme, area:
                         job.failed_pages
                     ),
                 ),
-                JobStatus::Cancelled => (
-                    "\u{25cf} cancelled".to_string(),
-                    "cleaned up".to_string(),
-                ),
+                JobStatus::Cancelled => {
+                    ("\u{25cf} cancelled".to_string(), "cleaned up".to_string())
+                }
                 JobStatus::Failed(err) => ("\u{25cf} failed".to_string(), err.clone()),
             };
             let checked = app.selected_job_ids.contains(&job.id);

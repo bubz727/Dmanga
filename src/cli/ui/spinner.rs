@@ -238,7 +238,10 @@ fn format_indicator_line(
             paint(SPINNER_FRAMES[tick % SPINNER_FRAMES.len()], "36", color),
             1,
         ),
-        SpinnerStyle::Bar => (format_shimmer_bar(SHIMMER_WIDTH, tick, color), SHIMMER_WIDTH),
+        SpinnerStyle::Bar => (
+            format_shimmer_bar(SHIMMER_WIDTH, tick, color),
+            SHIMMER_WIDTH,
+        ),
     };
     let secs = elapsed.as_secs();
     if secs >= 1 {
@@ -269,7 +272,11 @@ fn format_progress_bar(
 
     let filled_str = BAR_HEAVY.to_string().repeat(filled);
     let empty_str = BAR_LIGHT.to_string().repeat(empty);
-    let bar_code = if total > 0 && done >= total { "32" } else { "36" };
+    let bar_code = if total > 0 && done >= total {
+        "32"
+    } else {
+        "36"
+    };
     let counter = format!("{done}/{total} ({pct:>3}%)");
     let visible_cols = 4 + width + 1 + counter.len() + 1 + status.chars().count();
 
@@ -338,7 +345,10 @@ mod tests {
         let (zero, _) = format_progress_bar(0, 0, "starting", 6, false);
         assert_eq!(
             zero,
-            format!("    {} 0/0 (  0%) starting", BAR_LIGHT.to_string().repeat(6))
+            format!(
+                "    {} 0/0 (  0%) starting",
+                BAR_LIGHT.to_string().repeat(6)
+            )
         );
     }
 

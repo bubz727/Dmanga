@@ -306,10 +306,7 @@ async fn handle_chapter_get<P: ExtensionProvider + 'static>(
                 let pages = (0..total_pages)
                     .map(|idx| PageDescriptor {
                         index: idx,
-                        url: format!(
-                            "/api/chapter/{ch_idx}/page/{idx}?token={}",
-                            state.token
-                        ),
+                        url: format!("/api/chapter/{ch_idx}/page/{idx}?token={}", state.token),
                     })
                     .collect();
                 let resp = PagesResponse {
@@ -347,7 +344,8 @@ async fn handle_chapter_get<P: ExtensionProvider + 'static>(
 
     // GET /api/chapter/{idx}/page/{page_idx}
     if segments.len() == 3 && segments[1] == "page" {
-        let (Ok(ch_idx), Ok(page_idx)) = (segments[0].parse::<usize>(), segments[2].parse::<usize>())
+        let (Ok(ch_idx), Ok(page_idx)) =
+            (segments[0].parse::<usize>(), segments[2].parse::<usize>())
         else {
             return write_json_error(stream, "400 Bad Request", "invalid chapter or page index")
                 .await;

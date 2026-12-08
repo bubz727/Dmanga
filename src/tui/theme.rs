@@ -333,7 +333,10 @@ mod tests {
 
         let themes = load_all_themes(tmp.path());
         assert_eq!(themes[0].name, "Mono");
-        let cyber = themes.iter().find(|t| t.name == "Cyber Green").expect("cyber theme");
+        let cyber = themes
+            .iter()
+            .find(|t| t.name == "Cyber Green")
+            .expect("cyber theme");
         assert_eq!(cyber.accent, Color::Rgb(0, 255, 136));
         assert_eq!(cyber.fg, Color::Rgb(224, 255, 224));
         // Omitted fields fall back to Mono defaults.

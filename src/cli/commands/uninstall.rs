@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::repo::paths::AppPaths;
+use crate::config::AppPaths;
 
 /// Uninstalls Dmanga from the local system, optionally purging cached data/extensions.
 ///

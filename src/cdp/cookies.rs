@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 use crate::error::Result;
-use crate::repo::paths::write_atomic;
+use crate::utils::fs::write_atomic;
 
 /// Single HTTP cookie persisted across sessions (including Cloudflare `cf_clearance`).
 #[derive(Debug, Clone, Serialize, Deserialize)]

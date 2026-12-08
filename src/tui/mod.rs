@@ -20,13 +20,13 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
-use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
+use crate::config::AppConfig;
 use crate::downloader::Downloader;
-use crate::repo::ExtensionStore;
-use crate::repo::config::AppConfig;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 use crate::tui::state::AppState;
 use crate::tui::worker::TuiWorker;
 

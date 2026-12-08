@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
+use crate::config::AppConfig;
 use crate::downloader::Downloader;
+use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
+use crate::providers::keiyoushi::store::ExtensionStore;
 use crate::reader::launch::open_reader_window;
 use crate::reader::{ReaderHandle, ReaderSessionConfig, start_reader_server};
-use crate::repo::ExtensionStore;
-use crate::repo::config::AppConfig;
 use crate::tui::state::BgEvent;
 
 /// Spawns non-blocking background `tokio` tasks for TUI actions and reports results over `tx`.

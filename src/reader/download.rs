@@ -174,7 +174,12 @@ async fn run_chapter_download<P: ExtensionProvider + 'static>(
     let cached_source = state.pages_cache.read().await.get(&ch_idx).cloned();
     let pages = match cached_source {
         Some(ChapterPagesSource::LocalFiles(files)) => {
-            set_status(&state, ch_idx, ChapterDownloadStatus::downloaded(files.len())).await;
+            set_status(
+                &state,
+                ch_idx,
+                ChapterDownloadStatus::downloaded(files.len()),
+            )
+            .await;
             return;
         }
         Some(ChapterPagesSource::Remote(pages)) => pages,

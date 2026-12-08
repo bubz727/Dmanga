@@ -3,12 +3,12 @@ use std::path::Path;
 use anyhow::Result;
 use tokio::process::Command;
 
-use crate::providers::keiyoushi::{JvmSidecar, discover_java_binary, discover_runner_jar};
 use crate::cdp::browser::discover_chromium_browser;
 use crate::cli::commands::update::{VersionCheck, check_version_quick};
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::style::{bold_green, bold_red, bold_yellow, cyan};
-use crate::repo::ExtensionStore;
+use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::keiyoushi::{JvmSidecar, discover_java_binary, discover_runner_jar};
 
 /// Runs environment and runtime diagnostics (`dmanga doctor`).
 pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> Result<()> {

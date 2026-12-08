@@ -341,7 +341,10 @@ mod tests {
             .iter()
             .find(|w| w.id.eq_ignore_ascii_case("shueishamangaplus"))
             .expect("shueishamangaplus website should be registered");
-        println!("Found website: {} ({}) -> {}", site.title, site.id, site.url);
+        println!(
+            "Found website: {} ({}) -> {}",
+            site.title, site.id, site.url
+        );
 
         let manga = runtime
             .get_manga_from_url(&site.id, "https://mangaplus.shueisha.co.jp/titles/100269")

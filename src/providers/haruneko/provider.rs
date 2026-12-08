@@ -9,7 +9,7 @@ use crate::model::{Chapter, FilterItem, Manga, MangaStatus, MangasPage, Page, So
 use crate::providers::ExtensionProvider;
 use crate::providers::haruneko::proxy::base64_decode;
 use crate::providers::haruneko::runtime::{HaruNekoManga, HaruNekoRuntime};
-use crate::repo::paths::write_atomic;
+use crate::utils::fs::write_atomic;
 
 const PAGE_SIZE: usize = 30;
 
@@ -127,7 +127,11 @@ impl ExtensionProvider for HaruNekoProvider {
     }
 
     async fn manga_details(&self, source_id: &str, manga_url: &str) -> Result<Manga> {
-        if let Some(m) = self.runtime.get_manga_from_url(source_id, manga_url).await? {
+        if let Some(m) = self
+            .runtime
+            .get_manga_from_url(source_id, manga_url)
+            .await?
+        {
             return Ok(Manga {
                 url: m.id,
                 title: m.title,

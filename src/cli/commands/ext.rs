@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::cli::ExtAction;
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::table::print_table;
-use crate::repo::ExtensionStore;
+use crate::providers::keiyoushi::store::ExtensionStore;
 
 pub async fn handle(store: &ExtensionStore, action: ExtAction) -> Result<()> {
     match action {

@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::config::AppConfig;
 use crate::model::{FilterItem, Manga, SourceInfo};
-use crate::repo::catalog::ExtensionEntry;
-use crate::repo::config::AppConfig;
-use crate::repo::registry::InstalledExtension;
+use crate::providers::keiyoushi::catalog::ExtensionEntry;
+use crate::providers::keiyoushi::registry::InstalledExtension;
 use crate::tui::theme::{self, Theme};
 
 /// Root state container for the Dmanga interactive TUI.

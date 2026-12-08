@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::repo::paths::write_atomic;
+use crate::utils::fs::write_atomic;
 
 /// Record of an extension `.jar` installed locally in `<data_dir>/extensions/`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

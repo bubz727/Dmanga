@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DmangaError, Result};
-use crate::repo::catalog::{host_matches, normalize_host};
-use crate::repo::paths::write_atomic;
+use crate::utils::fs::write_atomic;
+use crate::utils::host::{host_matches, normalize_host};
 
 /// Static metadata catalog of HaruNeko website connectors (`haruneko-catalog.json`).
 ///
@@ -88,7 +88,11 @@ impl HaruNekoCatalog {
         self.websites
             .iter()
             .find(|w| w.id.eq_ignore_ascii_case(q))
-            .or_else(|| self.websites.iter().find(|w| w.title.eq_ignore_ascii_case(q)))
+            .or_else(|| {
+                self.websites
+                    .iter()
+                    .find(|w| w.title.eq_ignore_ascii_case(q))
+            })
     }
 
     /// Finds all HaruNeko connectors whose base URL host matches `raw_url`.

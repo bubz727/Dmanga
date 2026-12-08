@@ -1,5 +1,5 @@
-pub mod launch;
 mod download;
+pub mod launch;
 mod pages;
 mod server;
 

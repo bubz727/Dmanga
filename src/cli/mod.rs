@@ -7,8 +7,8 @@ use anyhow::Result;
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
-use crate::repo::ExtensionStore;
-use crate::repo::paths::AppPaths;
+use crate::config::AppPaths;
+use crate::providers::keiyoushi::store::ExtensionStore;
 
 const ROOT_HELP_TEMPLATE: &str = "{all-args}{after-help}";
 const SUBCOMMAND_HELP_TEMPLATE: &str = "{about-with-newline}\n{all-args}{after-help}";
@@ -120,7 +120,12 @@ Examples:
 )]
 pub struct Cli {
     /// Override path to dmanga-runner.jar
-    #[arg(long, global = true, value_name = "PATH", help_heading = "Global Options")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "Global Options"
+    )]
     pub runner_jar: Option<PathBuf>,
 
     /// Output directory override for the interactive TUI (defaults to saved config)

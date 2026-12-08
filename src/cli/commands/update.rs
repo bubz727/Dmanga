@@ -16,9 +16,16 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Result of a quick non-fatal version check for diagnostics (`dmanga doctor`).
 pub enum VersionCheck {
-    UpToDate { current: &'static str },
-    UpdateAvailable { current: &'static str, latest: String },
-    Unavailable { current: &'static str },
+    UpToDate {
+        current: &'static str,
+    },
+    UpdateAvailable {
+        current: &'static str,
+        latest: String,
+    },
+    Unavailable {
+        current: &'static str,
+    },
 }
 
 /// Performs a quick (4s timeout) check against GitHub Releases for `dmanga doctor`.
@@ -97,8 +104,7 @@ pub async fn try_auto_update_silent() -> Option<String> {
             || a.name.eq_ignore_ascii_case("checksums.txt")
     });
 
-    let temp_root =
-        std::env::temp_dir().join(format!("dmanga-autoupdate-{}", std::process::id()));
+    let temp_root = std::env::temp_dir().join(format!("dmanga-autoupdate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_root);
     std::fs::create_dir_all(&temp_root).ok()?;
 
@@ -216,10 +222,10 @@ pub async fn handle(check_only: bool, include_prerelease: bool, force: bool) -> 
                 release.tag_name
             )
         })?;
-    let checksum_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt") || a.name.eq_ignore_ascii_case("checksums.txt"));
+    let checksum_asset = release.assets.iter().find(|a| {
+        a.name.eq_ignore_ascii_case("SHA256SUMS.txt")
+            || a.name.eq_ignore_ascii_case("checksums.txt")
+    });
 
     let exe_path = current_exe_clean()?;
     let install_dir = exe_path
@@ -414,7 +420,11 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<()> {
 }
 
 fn apply_bundle(payload_dir: &Path, install_dir: &Path, current_exe: &Path) -> Result<()> {
-    let exe_name = if cfg!(windows) { "dmanga.exe" } else { "dmanga" };
+    let exe_name = if cfg!(windows) {
+        "dmanga.exe"
+    } else {
+        "dmanga"
+    };
     let new_exe = payload_dir.join(exe_name);
     if !new_exe.is_file() {
         bail!("downloaded bundle is missing '{exe_name}'");
@@ -427,8 +437,9 @@ fn apply_bundle(payload_dir: &Path, install_dir: &Path, current_exe: &Path) -> R
         if backup.exists() {
             let _ = std::fs::remove_file(&backup);
         }
-        std::fs::rename(current_exe, &backup)
-            .with_context(|| format!("failed to stage running binary '{}'", current_exe.display()))?;
+        std::fs::rename(current_exe, &backup).with_context(|| {
+            format!("failed to stage running binary '{}'", current_exe.display())
+        })?;
         if let Err(err) = std::fs::copy(&new_exe, current_exe) {
             let _ = std::fs::rename(&backup, current_exe);
             return Err(err.into());

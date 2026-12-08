@@ -9,13 +9,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use url::Url;
 
-use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::model::{Chapter, Manga, MangaStatus, SourceInfo};
 use crate::providers::ExtensionProvider;
-use crate::repo::ExtensionStore;
-use crate::repo::registry::InstalledExtension;
+use crate::providers::keiyoushi::registry::InstalledExtension;
+use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
 
 pub(super) async fn spawn_sidecar(
     store: &ExtensionStore,
@@ -357,7 +357,10 @@ mod tests {
         ];
 
         assert_eq!(
-            find_matching_chapter_index(&chapters, "https://voratoon.co/manga/one-piece/chapter-1000"),
+            find_matching_chapter_index(
+                &chapters,
+                "https://voratoon.co/manga/one-piece/chapter-1000"
+            ),
             Some(0)
         );
         assert_eq!(

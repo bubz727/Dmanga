@@ -17,7 +17,7 @@ use crate::cdp::cookies::{CookieRecord, CookieStore, DomainSession};
 use crate::cdp::session::CdpBrowserSession;
 use crate::cdp::shim::build_js_interface_shim;
 use crate::error::{DmangaError, Result};
-use crate::repo::catalog::normalize_host;
+use crate::utils::host::normalize_host;
 
 const CF_SOLVE_TIMEOUT_SECS: u64 = 90;
 const CF_FAILURE_COOLDOWN_SECS: u64 = 15;
@@ -375,11 +375,13 @@ impl CdpController {
     ) -> Result<WebViewLoadResult> {
         let session_arc = {
             let map = self.active_webviews.lock().await;
-            map.get(session_id).cloned().ok_or_else(|| DmangaError::Rpc {
-                code: -32015,
-                kind: "WEBVIEW_CLOSED".to_string(),
-                message: format!("WebView session not found: {session_id}"),
-            })?
+            map.get(session_id)
+                .cloned()
+                .ok_or_else(|| DmangaError::Rpc {
+                    code: -32015,
+                    kind: "WEBVIEW_CLOSED".to_string(),
+                    message: format!("WebView session not found: {session_id}"),
+                })?
         };
         let mut session = session_arc.lock().await;
 
@@ -556,7 +558,11 @@ fn default_user_agent() -> String {
 
 /// Returns true once the browser has navigated from a custom WAF challenge path
 /// (e.g. `/@waf/challenge`) to another page on the same host (or subdomain).
-fn is_redirected_from_challenge(current_href: &str, target_host: &str, challenge_path: &str) -> bool {
+fn is_redirected_from_challenge(
+    current_href: &str,
+    target_host: &str,
+    challenge_path: &str,
+) -> bool {
     let Ok(parsed) = url::Url::parse(current_href) else {
         return false;
     };
@@ -574,7 +580,9 @@ fn is_redirected_from_challenge(current_href: &str, target_host: &str, challenge
         return false;
     }
     let cur_path = parsed.path().trim_end_matches('/');
-    !challenge_path.is_empty() && cur_path != challenge_path && !cur_path.starts_with(challenge_path)
+    !challenge_path.is_empty()
+        && cur_path != challenge_path
+        && !cur_path.starts_with(challenge_path)
 }
 
 async fn collect_host_cookies(

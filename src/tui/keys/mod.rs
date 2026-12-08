@@ -232,7 +232,8 @@ fn handle_downloads_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) {
                     app.selected_job_ids.remove(id);
                 }
                 worker.cancel_downloads(to_cancel);
-                app.status_line = format!("Cancelled {count} download job(s) and cleaned up files.");
+                app.status_line =
+                    format!("Cancelled {count} download job(s) and cleaned up files.");
             }
         }
         KeyCode::Char('x') => {

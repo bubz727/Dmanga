@@ -11,7 +11,7 @@ use crate::downloader::export::{ImageFormat, convert_image_bytes};
 use crate::error::{DmangaError, Result};
 use crate::model::Page;
 use crate::providers::ExtensionProvider;
-use crate::repo::catalog::normalize_host;
+use crate::utils::host::normalize_host;
 use crate::utils::image::detect_image_extension;
 
 pub(super) const MAX_PAGE_RETRIES: usize = 3;

@@ -139,7 +139,10 @@ async fn soak_multi_chapter_batch_download_retry_and_resume() {
             .expect("download chapter");
 
         assert_eq!(stats.total, 15);
-        assert_eq!(stats.failed, 0, "chapter {ch_num} should recover all transient errors");
+        assert_eq!(
+            stats.failed, 0,
+            "chapter {ch_num} should recover all transient errors"
+        );
         assert_eq!(stats.downloaded, 15);
 
         // Verify zero leftover `.part` files exist after completion.
@@ -147,7 +150,10 @@ async fn soak_multi_chapter_batch_download_retry_and_resume() {
         let mut file_count = 0usize;
         while let Some(entry) = rd.next_entry().await.expect("next_entry") {
             let name = entry.file_name().to_string_lossy().to_string();
-            assert!(!name.ends_with(".part"), "leftover .part file found: {name}");
+            assert!(
+                !name.ends_with(".part"),
+                "leftover .part file found: {name}"
+            );
             file_count += 1;
         }
         assert_eq!(file_count, 15);

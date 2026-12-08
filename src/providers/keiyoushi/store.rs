@@ -1,18 +1,17 @@
-pub mod catalog;
-pub mod config;
-pub mod paths;
-pub mod registry;
-
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use sha2::{Digest, Sha256};
 
+use crate::config::AppPaths;
 use crate::error::{DmangaError, Result};
-use crate::repo::catalog::{DEFAULT_KEIYOUSHI_INDEX_URL, ExtensionEntry, RepoIndex};
-use crate::repo::paths::{AppPaths, write_atomic};
-use crate::repo::registry::{InstalledExtension, InstalledRegistry};
+use crate::providers::keiyoushi::catalog::{
+    DEFAULT_KEIYOUSHI_INDEX_URL, ExtensionEntry, RepoIndex,
+};
+use crate::providers::keiyoushi::registry::{InstalledExtension, InstalledRegistry};
+use crate::utils::fs::write_atomic;
+use crate::utils::host::normalize_host;
 
 /// Outcome of synchronizing the remote extension catalog.
 #[derive(Debug, Clone)]
@@ -253,7 +252,7 @@ impl ExtensionStore {
         }
         let matches = index.find_by_url(raw_url)?;
         if matches.is_empty() {
-            let host = catalog::normalize_host(raw_url)?;
+            let host = normalize_host(raw_url)?;
             return Err(DmangaError::NoExtensionForHost(host));
         }
 
@@ -511,8 +510,8 @@ mod tests {
             .await
             .unwrap();
 
-        let store = ExtensionStore::with_index_url(paths, format!("{base_url}/index.json"))
-            .unwrap();
+        let store =
+            ExtensionStore::with_index_url(paths, format!("{base_url}/index.json")).unwrap();
         let installed = store.install("DemoExt").await.unwrap();
         assert_eq!(installed.version_code, 2);
         assert_eq!(installed.version_name, "1.6.2");
@@ -601,8 +600,8 @@ mod tests {
             .await
             .unwrap();
 
-        let store = ExtensionStore::with_index_url(paths, format!("{base_url}/index.json"))
-            .unwrap();
+        let store =
+            ExtensionStore::with_index_url(paths, format!("{base_url}/index.json")).unwrap();
         let installed = store.install("voratoon").await.unwrap();
         assert_eq!(installed.name, "Voratoon");
         assert_eq!(installed.version_code, 1);

@@ -55,13 +55,7 @@ pub fn render(frame: &mut Frame, app: &AppState) {
     render_footer(frame, app, &t, chunks[2]);
 }
 
-fn render_header(
-    frame: &mut Frame,
-    app: &AppState,
-    t: &Theme,
-    area: Rect,
-    show_breadcrumb: bool,
-) {
+fn render_header(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect, show_breadcrumb: bool) {
     let constraints: Vec<Constraint> = if show_breadcrumb {
         vec![
             Constraint::Length(1),

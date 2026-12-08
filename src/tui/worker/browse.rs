@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::model::{FilterItem, Manga, SourceInfo};
 use crate::providers::ExtensionProvider;
-use crate::repo::registry::InstalledExtension;
+use crate::providers::keiyoushi::registry::InstalledExtension;
 use crate::tui::state::{BgEvent, BrowseMode};
 use crate::tui::worker::TuiWorker;
 

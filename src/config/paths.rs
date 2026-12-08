@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 
-use crate::error::{DmangaError, Result};
+use crate::error::Result;
 
 /// Resolves and initializes standard application data directories.
 ///
@@ -108,34 +108,6 @@ fn resolve_root(custom_env: Option<&str>, is_dev: bool) -> PathBuf {
     }
 
     root
-}
-
-/// Atomically writes bytes to `target` via a sibling `.tmp` file to prevent partial/corrupted state.
-///
-/// On Windows, `rename` fails if the destination already exists unless replaced; we write to a
-/// unique temporary sibling, flush, and replace cleanly.
-pub async fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = target.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-
-    let file_name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("artifact");
-    let tmp_path = target.with_file_name(format!("{file_name}.tmp"));
-
-    tokio::fs::write(&tmp_path, bytes).await?;
-
-    // Windows rename does not overwrite existing files atomically via std::fs::rename when target exists.
-    #[cfg(windows)]
-    if tokio::fs::try_exists(target).await.unwrap_or(false) {
-        tokio::fs::remove_file(target).await?;
-    }
-
-    tokio::fs::rename(&tmp_path, target)
-        .await
-        .map_err(DmangaError::Io)
 }
 
 /// One-time migration from the legacy `io/dmanga/Dmanga/data` layout into `Dmanga/data`.
@@ -252,7 +224,8 @@ mod tests {
         std::fs::create_dir_all(legacy.join("extensions")).expect("create extensions");
         std::fs::write(legacy.join("repo").join("installed.json"), b"{}").expect("write installed");
         std::fs::write(legacy.join("config.json"), b"{\"theme_index\":1}").expect("write config");
-        std::fs::write(legacy.join("extensions").join("test.jar"), b"PK\x03\x04").expect("write jar");
+        std::fs::write(legacy.join("extensions").join("test.jar"), b"PK\x03\x04")
+            .expect("write jar");
 
         let migrated = migrate_legacy_data_dir(&legacy, &target).expect("migrate");
         assert!(migrated);

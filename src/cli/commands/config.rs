@@ -4,11 +4,11 @@ use anyhow::{Result, bail};
 
 use crate::cli::ConfigAction;
 use crate::cli::ui::table::print_table;
+use crate::config::AppConfig;
 use crate::downloader::export::{ImageFormat, OutputFormat};
-use crate::repo::ExtensionStore;
-use crate::repo::config::AppConfig;
-use crate::repo::paths::write_atomic;
+use crate::providers::keiyoushi::store::ExtensionStore;
 use crate::tui::theme::{Theme, builtin_themes, load_all_themes, starter_theme_template};
+use crate::utils::fs::write_atomic;
 use crate::utils::naming::sanitize_path_component;
 
 /// Manages persistent Dmanga settings stored in `<data_dir>/config.json`.
@@ -40,7 +40,10 @@ pub async fn handle(store: &ExtensionStore, action: Option<ConfigAction>) -> Res
         ConfigAction::Reset => {
             let cfg = AppConfig::default();
             cfg.save(&config_path).await?;
-            println!("Configuration reset to defaults ({}).", config_path.display());
+            println!(
+                "Configuration reset to defaults ({}).",
+                config_path.display()
+            );
             Ok(())
         }
         ConfigAction::Path => {
@@ -54,7 +57,10 @@ pub async fn handle(store: &ExtensionStore, action: Option<ConfigAction>) -> Res
             let rows: Vec<Vec<String>> = all
                 .iter()
                 .map(|t| {
-                    let kind = if builtins.iter().any(|b| b.name.eq_ignore_ascii_case(&t.name)) {
+                    let kind = if builtins
+                        .iter()
+                        .any(|b| b.name.eq_ignore_ascii_case(&t.name))
+                    {
                         "built-in"
                     } else {
                         "custom"
@@ -96,8 +102,14 @@ fn config_rows(cfg: &AppConfig) -> Vec<Vec<String>> {
     vec![
         row("theme", cfg.theme.clone()),
         row("output-dir", cfg.output_dir.display().to_string()),
-        row("output-format", output_format_str(cfg.output_format).to_string()),
-        row("image-format", image_format_str(cfg.image_format).to_string()),
+        row(
+            "output-format",
+            output_format_str(cfg.output_format).to_string(),
+        ),
+        row(
+            "image-format",
+            image_format_str(cfg.image_format).to_string(),
+        ),
         row("page-prefix", cfg.page_prefix.clone()),
         row("page-padding", cfg.page_padding.to_string()),
         row("concurrency", cfg.concurrency.to_string()),
@@ -121,9 +133,7 @@ fn row(key: &str, value: String) -> Vec<String> {
 }
 
 fn normalize_key(key: &str) -> String {
-    key.trim()
-        .to_ascii_lowercase()
-        .replace(['-', '_'], "")
+    key.trim().to_ascii_lowercase().replace(['-', '_'], "")
 }
 
 fn get_value(cfg: &AppConfig, key: &str) -> Result<String> {
@@ -141,9 +151,7 @@ fn get_value(cfg: &AppConfig, key: &str) -> Result<String> {
         "autoupdateextensions" => Ok(cfg.auto_update_extensions.to_string()),
         "autoupdatedmanga" => Ok(cfg.auto_update_dmanga.to_string()),
         "goextensions" => Ok(format_go_extensions(&cfg.go_extensions)),
-        _ => bail!(
-            "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
-        ),
+        _ => bail!("unknown config key '{key}'; run 'dmanga config show' to list valid keys"),
     }
 }
 
@@ -181,7 +189,9 @@ fn set_value(
                 "zip" => OutputFormat::Zip,
                 "7z" | "sevenz" => OutputFormat::SevenZ,
                 "pdf" => OutputFormat::Pdf,
-                _ => bail!("invalid output-format '{val}'; valid values: folder, cbz, zip, 7z, pdf"),
+                _ => {
+                    bail!("invalid output-format '{val}'; valid values: folder, cbz, zip, 7z, pdf")
+                }
             };
             cfg.output_format = parsed;
             Ok(("output-format", output_format_str(parsed).to_string()))
@@ -202,9 +212,9 @@ fn set_value(
             Ok(("page-prefix", cfg.page_prefix.clone()))
         }
         "pagepadding" => {
-            let n: usize = val
-                .parse()
-                .map_err(|_| anyhow::anyhow!("invalid page-padding '{val}'; expected integer 1..=6"))?;
+            let n: usize = val.parse().map_err(|_| {
+                anyhow::anyhow!("invalid page-padding '{val}'; expected integer 1..=6")
+            })?;
             if !(1..=6).contains(&n) {
                 bail!("page-padding must be between 1 and 6");
             }
@@ -212,9 +222,9 @@ fn set_value(
             Ok(("page-padding", n.to_string()))
         }
         "concurrency" => {
-            let n: usize = val
-                .parse()
-                .map_err(|_| anyhow::anyhow!("invalid concurrency '{val}'; expected integer 1..=32"))?;
+            let n: usize = val.parse().map_err(|_| {
+                anyhow::anyhow!("invalid concurrency '{val}'; expected integer 1..=32")
+            })?;
             if !(1..=32).contains(&n) {
                 bail!("concurrency must be between 1 and 32");
             }
@@ -268,9 +278,7 @@ fn set_value(
             }
             Ok(("go-extensions", format_go_extensions(&cfg.go_extensions)))
         }
-        _ => bail!(
-            "unknown config key '{key}'; run 'dmanga config show' to list valid keys"
-        ),
+        _ => bail!("unknown config key '{key}'; run 'dmanga config show' to list valid keys"),
     }
 }
 
@@ -333,8 +341,7 @@ mod tests {
         assert_eq!((k, v.as_str()), ("auto-update-extensions", "true"));
         assert!(cfg.auto_update_extensions);
 
-        let (k, v) =
-            set_value(&mut cfg, &themes, "autoUpdateDmanga", "on").expect("auto dmanga");
+        let (k, v) = set_value(&mut cfg, &themes, "autoUpdateDmanga", "on").expect("auto dmanga");
         assert_eq!((k, v.as_str()), ("auto-update-dmanga", "true"));
         assert!(cfg.auto_update_dmanga);
 

@@ -44,8 +44,8 @@ pub fn handle_global_search_input(app: &mut AppState, worker: &TuiWorker, key: K
             app.input_mode = InputMode::Normal;
             let query = app.search_input.trim().to_string();
             if query.is_empty() {
-                app.status_line = "Enter a manga title to search across installed extensions."
-                    .to_string();
+                app.status_line =
+                    "Enter a manga title to search across installed extensions.".to_string();
                 return;
             }
             if app.installed.is_empty() {
@@ -85,8 +85,7 @@ pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
     if app.browse_pane == BrowsePane::Sources {
         match key.code {
             KeyCode::Esc | KeyCode::Char('s')
-                if app.active_source.is_some()
-                    || app.browse_mode == BrowseMode::GlobalSearch =>
+                if app.active_source.is_some() || app.browse_mode == BrowseMode::GlobalSearch =>
             {
                 app.browse_pane = BrowsePane::Results;
             }
@@ -184,9 +183,7 @@ pub fn handle_browse_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
                         group.expanded = false;
                     }
                     let new_rows = app.global_rows();
-                    if let Some(pos) = new_rows
-                        .iter()
-                        .position(|r| *r == GlobalRow::Header(g_idx))
+                    if let Some(pos) = new_rows.iter().position(|r| *r == GlobalRow::Header(g_idx))
                     {
                         app.selected_result_idx = pos;
                     }

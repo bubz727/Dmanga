@@ -14,7 +14,7 @@ use tokio::sync::oneshot;
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::error::{DmangaError, Result};
-use crate::repo::catalog::normalize_host;
+use crate::utils::host::normalize_host;
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
@@ -234,8 +234,13 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) -> std
         },
         ("POST", "/api/fetch") => {
             if !is_authorized(&req, &state.token) {
-                return write_response(&mut stream, "401 Unauthorized", "text/plain", b"unauthorized")
-                    .await;
+                return write_response(
+                    &mut stream,
+                    "401 Unauthorized",
+                    "text/plain",
+                    b"unauthorized",
+                )
+                .await;
             }
             match handle_proxy_fetch(&state, &req.body).await {
                 Ok(resp) => {
@@ -256,8 +261,13 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) -> std
         }
         ("POST", "/api/window-script") => {
             if !is_authorized(&req, &state.token) {
-                return write_response(&mut stream, "401 Unauthorized", "text/plain", b"unauthorized")
-                    .await;
+                return write_response(
+                    &mut stream,
+                    "401 Unauthorized",
+                    "text/plain",
+                    b"unauthorized",
+                )
+                .await;
             }
             match handle_window_script(&state, &req.body).await {
                 Ok(resp) => {
@@ -335,9 +345,7 @@ async fn handle_proxy_fetch(state: &ProxyState, body: &[u8]) -> Result<ProxyFetc
                 header_map.insert(reqwest::header::USER_AGENT, val);
             }
         }
-    } else if !has_user_agent
-        && let Ok(val) = HeaderValue::from_str(DEFAULT_USER_AGENT)
-    {
+    } else if !has_user_agent && let Ok(val) = HeaderValue::from_str(DEFAULT_USER_AGENT) {
         header_map.insert(reqwest::header::USER_AGENT, val);
     }
 
@@ -473,7 +481,9 @@ async fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<Par
     while body.len() < content_len {
         let n = tokio::time::timeout(Duration::from_secs(IO_TIMEOUT_SECS), stream.read(&mut tmp))
             .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "body read timeout"))??;
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::TimedOut, "body read timeout")
+            })??;
         if n == 0 {
             break;
         }
@@ -557,10 +567,7 @@ fn base64_encode(input: &[u8]) -> String {
 }
 
 pub(crate) fn base64_decode(input: &str) -> std::result::Result<Vec<u8>, String> {
-    let bytes: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !bytes.len().is_multiple_of(4) {
         return Err("invalid base64 length".to_string());
     }

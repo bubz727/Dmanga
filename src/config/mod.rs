@@ -1,10 +1,14 @@
+pub mod paths;
+
+pub use paths::AppPaths;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::downloader::export::{ImageFormat, OutputFormat};
 use crate::error::Result;
-use crate::repo::paths::write_atomic;
+use crate::utils::fs::write_atomic;
 
 /// Persistent user configuration stored atomically at `<data_dir>/config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

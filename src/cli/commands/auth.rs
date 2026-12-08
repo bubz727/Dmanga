@@ -5,8 +5,8 @@ use anyhow::{Result, bail};
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::cli::ui::table::print_table;
-use crate::repo::ExtensionStore;
-use crate::repo::catalog::normalize_host;
+use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::utils::host::normalize_host;
 
 /// Manages interactive browser login, saved session listing, and cookie cleanup (`dmanga auth`).
 pub async fn handle(

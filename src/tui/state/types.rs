@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::model::{Chapter, FilterItem, Manga, SourceInfo};
-use crate::repo::catalog::ExtensionEntry;
-use crate::repo::registry::InstalledExtension;
+use crate::providers::keiyoushi::catalog::ExtensionEntry;
+use crate::providers::keiyoushi::registry::InstalledExtension;
 
 pub const LANG_FILTERS: &[&str] = &["all", "en", "ja", "id"];
 

@@ -1,6 +1,9 @@
+pub mod catalog;
 pub mod protocol;
 pub mod provider;
+pub mod registry;
 mod reverse;
+pub mod store;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -15,9 +18,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-use crate::providers::keiyoushi::protocol::{PingResult, RpcRequest, RpcResponse};
 use crate::cdp::CdpController;
 use crate::error::{DmangaError, Result};
+use crate::providers::keiyoushi::protocol::{PingResult, RpcRequest, RpcResponse};
 
 const DEFAULT_RPC_TIMEOUT_SECS: u64 = 45;
 const REVERSE_RPC_TIMEOUT_SECS: u64 = 120;

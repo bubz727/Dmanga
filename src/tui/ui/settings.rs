@@ -187,7 +187,8 @@ pub fn render_settings_view(frame: &mut Frame, app: &AppState, t: &Theme, area: 
                 SettingId::PagePrefix => Row::new(vec![
                     Cell::from("  Page prefix"),
                     Cell::from(prefix_value.clone()),
-                    Cell::from("Text before page number (Enter to edit, e.g. page_)").style(t.dim()),
+                    Cell::from("Text before page number (Enter to edit, e.g. page_)")
+                        .style(t.dim()),
                 ]),
                 SettingId::PagePadding => Row::new(vec![
                     Cell::from("  Page zero-padding"),

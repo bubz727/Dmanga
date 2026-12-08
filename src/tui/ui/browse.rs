@@ -160,9 +160,7 @@ pub fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Re
                             ListItem::new(Line::from(vec![
                                 Span::styled(
                                     format!(" {arrow} "),
-                                    Style::default()
-                                        .fg(t.accent)
-                                        .add_modifier(Modifier::BOLD),
+                                    Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
                                 ),
                                 Span::styled(
                                     g.label.clone(),
@@ -170,10 +168,7 @@ pub fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Re
                                         .fg(t.accent_alt)
                                         .add_modifier(Modifier::BOLD),
                                 ),
-                                Span::styled(
-                                    format!("  ({} results)", g.mangas.len()),
-                                    t.dim(),
-                                ),
+                                Span::styled(format!("  ({} results)", g.mangas.len()), t.dim()),
                             ]))
                         }
                     }
@@ -186,9 +181,7 @@ pub fn render_browse_view(frame: &mut Frame, app: &AppState, t: &Theme, area: Re
                     }
                 })
                 .collect();
-            let selected = app
-                .selected_result_idx
-                .min(rows.len().saturating_sub(1));
+            let selected = app.selected_result_idx.min(rows.len().saturating_sub(1));
             let list = List::new(items)
                 .block(panel(t, results_title, results_focused))
                 .highlight_style(t.selected())

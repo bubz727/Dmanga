@@ -111,9 +111,9 @@ pub(super) async fn load_page_image<P: ExtensionProvider>(
     let source = load_chapter_pages(state, ch_idx).await?;
     let cached = match source {
         ChapterPagesSource::LocalFiles(files) => {
-            let file_path = files.get(page_idx).ok_or_else(|| {
-                DmangaError::Reader(format!("page {page_idx} out of range"))
-            })?;
+            let file_path = files
+                .get(page_idx)
+                .ok_or_else(|| DmangaError::Reader(format!("page {page_idx} out of range")))?;
             let bytes = tokio::fs::read(file_path).await?;
             let ext = detect_image_extension(&bytes).unwrap_or("jpg");
             CachedImage {
@@ -122,9 +122,9 @@ pub(super) async fn load_page_image<P: ExtensionProvider>(
             }
         }
         ChapterPagesSource::Remote(pages) => {
-            let page = pages.get(page_idx).ok_or_else(|| {
-                DmangaError::Reader(format!("page {page_idx} out of range"))
-            })?;
+            let page = pages
+                .get(page_idx)
+                .ok_or_else(|| DmangaError::Reader(format!("page {page_idx} out of range")))?;
             let (bytes, ext) = state
                 .downloader
                 .fetch_page_bytes(state.provider.as_ref(), &state.source_id, page)
@@ -225,7 +225,13 @@ pub(super) async fn prefetch_chapter<P: ExtensionProvider + 'static>(
         let sem = Arc::new(tokio::sync::Semaphore::new(PREFETCH_CONCURRENCY));
         let mut handles = Vec::with_capacity(count);
         for page_idx in 0..count {
-            if state.image_cache.lock().await.get(&(ch_idx, page_idx)).is_some() {
+            if state
+                .image_cache
+                .lock()
+                .await
+                .get(&(ch_idx, page_idx))
+                .is_some()
+            {
                 continue;
             }
             let Ok(permit) = sem.clone().acquire_owned().await else {
@@ -253,10 +259,19 @@ pub(super) async fn warm_chapter_pipeline<P: ExtensionProvider + 'static>(
     state: Arc<ReaderState<P>>,
     current_ch_idx: usize,
 ) {
-    prefetch_chapter(Arc::clone(&state), current_ch_idx, PREFETCH_CURRENT_CHAPTER_IMAGES).await;
+    prefetch_chapter(
+        Arc::clone(&state),
+        current_ch_idx,
+        PREFETCH_CURRENT_CHAPTER_IMAGES,
+    )
+    .await;
     if current_ch_idx + 1 < state.chapters.len() {
-        prefetch_chapter(Arc::clone(&state), current_ch_idx + 1, PREFETCH_NEXT_CHAPTER_IMAGES)
-            .await;
+        prefetch_chapter(
+            Arc::clone(&state),
+            current_ch_idx + 1,
+            PREFETCH_NEXT_CHAPTER_IMAGES,
+        )
+        .await;
     }
     if current_ch_idx + 2 < state.chapters.len() {
         prefetch_chapter(
@@ -277,7 +292,10 @@ pub(super) async fn scan_local_chapter_images(chapter_dir: &Path) -> Option<Vec<
             && let Some(ext) = path.extension().and_then(|e| e.to_str())
         {
             let lower = ext.to_ascii_lowercase();
-            if matches!(lower.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif") {
+            if matches!(
+                lower.as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif"
+            ) {
                 files.push(path);
             }
         }

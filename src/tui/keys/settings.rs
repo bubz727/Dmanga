@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use crate::repo::config::AppConfig;
+use crate::config::AppConfig;
 use crate::tui::state::{AppState, InputMode, LANG_FILTERS};
 use crate::tui::theme;
 use crate::tui::ui::settings::{SETTING_ITEMS, SettingId};
@@ -170,7 +170,11 @@ fn adjust_setting(app: &mut AppState, worker: &TuiWorker, id: SettingId, forward
             worker.save_config(app.config.clone());
             app.status_line = format!(
                 "Force re-download: {}",
-                if app.config.force_redownload { "on" } else { "off" }
+                if app.config.force_redownload {
+                    "on"
+                } else {
+                    "off"
+                }
             );
         }
         SettingId::DefaultLang => {

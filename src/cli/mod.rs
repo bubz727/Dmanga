@@ -35,12 +35,14 @@ Examples:
   dmanga ext list --installed
   dmanga ext list --lang en --search mangadex
   dmanga ext install mangadex
+  dmanga ext install haruneko:shueishamangaplus
   dmanga ext update
   dmanga ext remove mangadex";
 
 const BROWSE_AFTER_HELP: &str = "\
 Examples:
   dmanga browse -e mangadex
+  dmanga browse -e haruneko:shueishamangaplus
   dmanga browse -e mangadex --latest -l en -p 2";
 
 const SEARCH_AFTER_HELP: &str = "\
@@ -51,19 +53,22 @@ Examples:
 const INFO_AFTER_HELP: &str = "\
 Examples:
   dmanga info https://mangadex.org/title/...
-  dmanga info https://mangadex.org/title/... -l id";
+  dmanga info https://mangadex.org/title/... -l id
+  dmanga info https://mangaplus.shueisha.co.jp/titles/100020 -e haruneko:shueishamangaplus";
 
 const DOWNLOAD_AFTER_HELP: &str = "\
 Examples:
   dmanga download <url> --range 1-10
   dmanga download <url> --range \"1-5,10,14.5\" -o ./library
   dmanga download <url> --latest 3 -c 8
+  dmanga download <url> --latest 1 -e haruneko:comicdays
   dmanga download <url> --latest 1 --via-provider --force";
 
 const READ_AFTER_HELP: &str = "\
 Examples:
   dmanga read <url>
   dmanga read <url> --chapter 12 -l en
+  dmanga read <url> --chapter 1 -e haruneko:shueishamangaplus
   dmanga read <url> --chapter 1 -o ./downloads";
 
 const GO_AFTER_HELP: &str = "\
@@ -138,7 +143,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Manage Keiyoushi extensions (sync, list, install, update, remove)
+    /// Manage Keiyoushi & HaruNeko extensions (sync, list, install, update, remove)
     #[command(after_help = EXT_AFTER_HELP)]
     Ext {
         #[command(subcommand)]
@@ -195,6 +200,10 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
+        /// Explicit extension or backend override (e.g. mangadex, haruneko:comicdays)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
+        extension: Option<String>,
+
         /// Preferred source language code when an extension exposes multiple languages
         #[arg(short = 'l', long, value_name = "LANG")]
         lang: Option<String>,
@@ -209,6 +218,10 @@ pub enum Command {
         /// Direct manga URL (extension is auto-detected from homeUrl)
         #[arg(value_name = "URL")]
         url: String,
+
+        /// Explicit extension or backend override (e.g. mangadex, haruneko:comicdays)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
+        extension: Option<String>,
 
         /// Chapter range expression (e.g. "1-10,14.5,20-25")
         #[arg(short = 'r', long, value_name = "EXPR")]
@@ -245,6 +258,10 @@ pub enum Command {
         /// Direct manga URL (extension is auto-detected from homeUrl)
         #[arg(value_name = "URL")]
         url: String,
+
+        /// Explicit extension or backend override (e.g. mangadex, haruneko:shueishamangaplus)
+        #[arg(short = 'e', long = "ext", value_name = "EXT")]
+        extension: Option<String>,
 
         /// Chapter number to open (defaults to the first/oldest chapter)
         #[arg(short = 'c', long, value_name = "NUM")]
@@ -552,17 +569,23 @@ pub async fn run() -> Result<()> {
             )
             .await
         }
-        Some(Command::Info { url, lang }) => {
+        Some(Command::Info {
+            url,
+            extension,
+            lang,
+        }) => {
             commands::manga::info::handle_info(
                 &store,
                 cli.runner_jar.as_deref(),
                 &url,
+                extension.as_deref(),
                 lang.as_deref(),
             )
             .await
         }
         Some(Command::Download {
             url,
+            extension,
             range,
             latest,
             concurrency,
@@ -575,6 +598,7 @@ pub async fn run() -> Result<()> {
                 &store,
                 cli.runner_jar.as_deref(),
                 &url,
+                extension.as_deref(),
                 range.as_deref(),
                 latest,
                 concurrency,
@@ -587,6 +611,7 @@ pub async fn run() -> Result<()> {
         }
         Some(Command::Read {
             url,
+            extension,
             chapter,
             lang,
             output,
@@ -595,6 +620,7 @@ pub async fn run() -> Result<()> {
                 &store,
                 cli.runner_jar.as_deref(),
                 &url,
+                extension.as_deref(),
                 chapter,
                 lang.as_deref(),
                 output.as_deref(),

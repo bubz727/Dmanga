@@ -20,16 +20,21 @@ use crate::reader::{ReaderSessionConfig, start_reader_server};
 use crate::utils::filter::effective_chapter_number;
 use crate::utils::naming::sanitize_path_component;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_read(
     store: &ExtensionStore,
     runner_override: Option<&Path>,
     raw_url: &str,
+    ext_override: Option<&str>,
     chapter_num: Option<f32>,
     preferred_lang: Option<&str>,
     output_root: Option<&Path>,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let resolved = resolve_extension_for_url(store, raw_url).await?;
+    let resolved = match ext_override {
+        Some(ext) => resolve_extension_by_name(store, ext).await?,
+        None => resolve_extension_for_url(store, raw_url).await?,
+    };
     let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
     spinner.set_message(format!("Loading {}...", resolved.name));
@@ -174,7 +179,9 @@ pub async fn handle_go(
     let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
     let total_exts = targets.len();
+    let explicit_ext = ext_name.is_some();
     let mut matched_without_chapter: Option<String> = None;
+    let mut last_error: Option<String> = None;
     let mut found: Option<(SourceInfo, Manga, Vec<Chapter>)> = None;
 
     for (idx, ext) in targets.into_iter().enumerate() {
@@ -186,8 +193,12 @@ pub async fn handle_go(
             ext.name
         ));
 
-        let Ok(sources) = provider.load_extension(&ext.pkg, &ext.artifact_path).await else {
-            continue;
+        let sources = match provider.load_extension(&ext.pkg, &ext.artifact_path).await {
+            Ok(s) => s,
+            Err(e) => {
+                last_error = Some(format!("failed to load {}: {e}", ext.name));
+                continue;
+            }
         };
 
         let candidate_sources: Vec<SourceInfo> = if let Some(lang) = preferred_lang {
@@ -200,8 +211,12 @@ pub async fn handle_go(
         };
 
         for source in candidate_sources {
-            let Ok(page) = provider.search(&source.id, trimmed_query, 1, &[]).await else {
-                continue;
+            let page = match provider.search(&source.id, trimmed_query, 1, &[]).await {
+                Ok(p) => p,
+                Err(e) => {
+                    last_error = Some(format!("search failed on {}: {e}", source.name));
+                    continue;
+                }
             };
             let Some(matched) = find_best_title_match(trimmed_query, &page.mangas) else {
                 continue;
@@ -256,6 +271,9 @@ pub async fn handle_go(
         provider.shutdown().await;
         if let Some(note) = matched_without_chapter {
             bail!("{note}");
+        }
+        if explicit_ext && let Some(err) = last_error {
+            bail!("{err}");
         }
         bail!("no manga title containing '{trimmed_query}' was found in installed extensions");
     };

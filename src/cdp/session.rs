@@ -117,6 +117,15 @@ impl CdpBrowserSession {
     }
 
     pub(crate) async fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.send_cdp_with_timeout(method, params, 15).await
+    }
+
+    pub(crate) async fn send_cdp_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout_secs: u64,
+    ) -> Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
         let payload = json!({ "id": id, "method": method, "params": params });
@@ -129,7 +138,7 @@ impl CdpBrowserSession {
                 message: e.to_string(),
             })?;
 
-        let deadline = Duration::from_secs(15);
+        let deadline = Duration::from_secs(timeout_secs);
         tokio::time::timeout(deadline, async {
             while let Some(msg) = self.ws.next().await {
                 let msg = msg.map_err(|e| DmangaError::Rpc {
@@ -151,7 +160,7 @@ impl CdpBrowserSession {
         .await
         .map_err(|_| DmangaError::IpcTimeout {
             method: method.to_string(),
-            timeout_secs: 15,
+            timeout_secs,
         })?
     }
 

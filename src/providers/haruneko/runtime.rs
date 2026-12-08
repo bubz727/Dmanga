@@ -116,6 +116,14 @@ impl HaruNekoRuntime {
     }
 
     async fn eval_json<T: DeserializeOwned>(&self, expr: &str) -> Result<T> {
+        self.eval_json_with_timeout(expr, 45).await
+    }
+
+    async fn eval_json_with_timeout<T: DeserializeOwned>(
+        &self,
+        expr: &str,
+        timeout_secs: u64,
+    ) -> Result<T> {
         let session_id = self
             .session_id
             .lock()
@@ -130,7 +138,7 @@ impl HaruNekoRuntime {
         let empty_ifaces = HashMap::new();
         let res = self
             .cdp
-            .webview_eval(&session_id, expr, 0, &empty_ifaces)
+            .webview_eval_with_timeout(&session_id, expr, 0, &empty_ifaces, timeout_secs)
             .await?;
         if let Some(err) = res.script_error {
             return Err(DmangaError::Rpc {
@@ -171,8 +179,13 @@ impl HaruNekoRuntime {
 
     pub async fn fetch_mangas(&self, website_id: &str) -> Result<Vec<HaruNekoManga>> {
         let w = serde_json::to_string(website_id)?;
-        self.eval_json(&format!("window.__dmangaHaruNeko.fetchMangas({w})"))
-            .await
+        // Paginated connectors (e.g. Voratoon) walk every browse page to build the full
+        // site catalog, so allow a longer evaluation window than single-page calls.
+        self.eval_json_with_timeout(
+            &format!("window.__dmangaHaruNeko.fetchMangas({w})"),
+            180,
+        )
+        .await
     }
 
     pub async fn fetch_chapters(

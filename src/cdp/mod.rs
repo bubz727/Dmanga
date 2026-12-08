@@ -373,6 +373,18 @@ impl CdpController {
         wait_ms: u64,
         js_interfaces: &HashMap<String, Vec<String>>,
     ) -> Result<WebViewLoadResult> {
+        self.webview_eval_with_timeout(session_id, script, wait_ms, js_interfaces, 15)
+            .await
+    }
+
+    pub async fn webview_eval_with_timeout(
+        &self,
+        session_id: &str,
+        script: &str,
+        wait_ms: u64,
+        js_interfaces: &HashMap<String, Vec<String>>,
+        timeout_secs: u64,
+    ) -> Result<WebViewLoadResult> {
         let session_arc = {
             let map = self.active_webviews.lock().await;
             map.get(session_id)
@@ -396,13 +408,14 @@ impl CdpController {
         }
 
         let res = session
-            .send_cdp(
+            .send_cdp_with_timeout(
                 "Runtime.evaluate",
                 json!({
                     "expression": script,
                     "awaitPromise": true,
                     "returnByValue": true
                 }),
+                timeout_secs,
             )
             .await?;
         let script_result = res.pointer("/result/result/value").map(|val| match val {

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use tokio::sync::RwLock;
 
@@ -12,6 +13,7 @@ use crate::providers::haruneko::runtime::{HaruNekoManga, HaruNekoRuntime};
 use crate::utils::fs::write_atomic;
 
 const PAGE_SIZE: usize = 30;
+const DISK_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]
 struct ChapterMeta {
@@ -24,6 +26,7 @@ struct ChapterMeta {
 /// Chromium CDP runtime (`HaruNekoRuntime`).
 pub struct HaruNekoProvider {
     runtime: Arc<HaruNekoRuntime>,
+    cache_dir: Option<PathBuf>,
     manga_cache: RwLock<HashMap<String, Vec<HaruNekoManga>>>,
     /// Maps `(source_id, chapter_url)` -> [`ChapterMeta`] for `pages`/`fetch_image`.
     chapter_meta: RwLock<HashMap<(String, String), ChapterMeta>>,
@@ -33,8 +36,54 @@ impl HaruNekoProvider {
     pub fn new(runtime: Arc<HaruNekoRuntime>) -> Self {
         Self {
             runtime,
+            cache_dir: None,
             manga_cache: RwLock::new(HashMap::new()),
             chapter_meta: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn with_cache_dir(runtime: Arc<HaruNekoRuntime>, cache_dir: PathBuf) -> Self {
+        Self {
+            runtime,
+            cache_dir: Some(cache_dir),
+            manga_cache: RwLock::new(HashMap::new()),
+            chapter_meta: RwLock::new(HashMap::new()),
+        }
+    }
+
+    fn disk_cache_path(&self, source_id: &str) -> Option<PathBuf> {
+        let dir = self.cache_dir.as_ref()?;
+        let safe_id: String = source_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        Some(dir.join(format!("{safe_id}.json")))
+    }
+
+    async fn load_disk_cache(&self, source_id: &str) -> Option<Vec<HaruNekoManga>> {
+        let path = self.disk_cache_path(source_id)?;
+        let meta = tokio::fs::metadata(&path).await.ok()?;
+        let modified = meta.modified().ok()?;
+        let age = SystemTime::now().duration_since(modified).ok()?;
+        if age > DISK_CACHE_TTL {
+            return None;
+        }
+        let raw = tokio::fs::read(&path).await.ok()?;
+        serde_json::from_slice::<Vec<HaruNekoManga>>(&raw).ok()
+    }
+
+    async fn save_disk_cache(&self, source_id: &str, mangas: &[HaruNekoManga]) {
+        let Some(path) = self.disk_cache_path(source_id) else {
+            return;
+        };
+        if let Ok(bytes) = serde_json::to_vec(mangas) {
+            let _ = write_atomic(&path, &bytes).await;
         }
     }
 
@@ -42,7 +91,17 @@ impl HaruNekoProvider {
         if let Some(list) = self.manga_cache.read().await.get(source_id) {
             return Ok(list.clone());
         }
+        if let Some(from_disk) = self.load_disk_cache(source_id).await {
+            self.manga_cache
+                .write()
+                .await
+                .insert(source_id.to_string(), from_disk.clone());
+            return Ok(from_disk);
+        }
         let fetched = self.runtime.fetch_mangas(source_id).await?;
+        if !fetched.is_empty() {
+            self.save_disk_cache(source_id, &fetched).await;
+        }
         self.manga_cache
             .write()
             .await

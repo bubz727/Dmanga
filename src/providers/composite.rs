@@ -198,7 +198,10 @@ impl CompositeProvider {
                     )
                     .await?,
                 );
-                let provider = Arc::new(HaruNekoProvider::new(Arc::clone(&runtime)));
+                let provider = Arc::new(HaruNekoProvider::with_cache_dir(
+                    Arc::clone(&runtime),
+                    self.config.paths.haruneko_cache_dir(),
+                ));
                 Ok(HaruNekoSlot { runtime, provider })
             })
             .await

@@ -31,6 +31,9 @@ pub fn render_extensions_view(frame: &mut Frame, app: &AppState, t: &Theme, area
     filter_spans.push(Span::raw("  "));
     filter_spans.push(Span::styled("f ", Style::default().fg(t.accent)));
     filter_spans.push(chip(t, app.ext_filter_mode.label(), t.fg));
+    filter_spans.push(Span::raw("  "));
+    filter_spans.push(Span::styled("p ", Style::default().fg(t.accent)));
+    filter_spans.push(chip(t, app.ext_provider_filter.label(), t.fg));
     let filter_bar = Paragraph::new(Line::from(filter_spans)).block(panel(
         t,
         title_line(t, "Filter", filtering),

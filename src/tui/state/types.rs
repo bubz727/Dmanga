@@ -72,6 +72,32 @@ impl ExtFilterMode {
     }
 }
 
+/// Backend provider filter for the Extensions tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderFilter {
+    All,
+    Keiyoushi,
+    HaruNeko,
+}
+
+impl ProviderFilter {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Keiyoushi,
+            Self::Keiyoushi => Self::HaruNeko,
+            Self::HaruNeko => Self::All,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Keiyoushi => "Keiyoushi",
+            Self::HaruNeko => "HaruNeko",
+        }
+    }
+}
+
 /// Status of a single chapter download job in the Downloads tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobStatus {

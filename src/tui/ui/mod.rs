@@ -262,6 +262,7 @@ fn key_hints(app: &AppState) -> &'static [(&'static str, &'static str)] {
             ("/", "filter"),
             ("l", "lang"),
             ("f", "view"),
+            ("p", "provider"),
             ("Enter", "install"),
             ("u", "update"),
             ("x", "remove"),

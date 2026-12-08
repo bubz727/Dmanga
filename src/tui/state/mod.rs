@@ -11,6 +11,7 @@ use crate::config::AppConfig;
 use crate::model::{FilterItem, Manga, SourceInfo};
 use crate::providers::keiyoushi::catalog::ExtensionEntry;
 use crate::providers::keiyoushi::registry::InstalledExtension;
+use crate::providers::{ProviderKind, provider_kind_for_id};
 use crate::tui::theme::{self, Theme};
 
 /// Root state container for the Dmanga interactive TUI.
@@ -54,6 +55,7 @@ pub struct AppState {
     pub catalog: Vec<ExtensionEntry>,
     pub ext_filter_input: String,
     pub ext_filter_mode: ExtFilterMode,
+    pub ext_provider_filter: ProviderFilter,
     pub ext_lang_idx: usize,
     pub selected_ext_idx: usize,
 
@@ -125,6 +127,7 @@ impl AppState {
             catalog: Vec::new(),
             ext_filter_input: String::new(),
             ext_filter_mode: ExtFilterMode::All,
+            ext_provider_filter: ProviderFilter::All,
             ext_lang_idx,
             selected_ext_idx: 0,
 
@@ -208,6 +211,19 @@ impl AppState {
         self.catalog
             .iter()
             .filter(|ext| {
+                match self.ext_provider_filter {
+                    ProviderFilter::All => {}
+                    ProviderFilter::Keiyoushi => {
+                        if provider_kind_for_id(&ext.package_name) != ProviderKind::Keiyoushi {
+                            return false;
+                        }
+                    }
+                    ProviderFilter::HaruNeko => {
+                        if provider_kind_for_id(&ext.package_name) != ProviderKind::HaruNeko {
+                            return false;
+                        }
+                    }
+                }
                 if lang != "all"
                     && !ext
                         .sources

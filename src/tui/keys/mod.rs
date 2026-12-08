@@ -126,6 +126,10 @@ fn handle_extensions_key(app: &mut AppState, worker: &TuiWorker, key: KeyEvent) 
             app.ext_filter_mode = app.ext_filter_mode.next();
             app.selected_ext_idx = 0;
         }
+        KeyCode::Char('p') => {
+            app.ext_provider_filter = app.ext_provider_filter.next();
+            app.selected_ext_idx = 0;
+        }
         KeyCode::Char('j') | KeyCode::Down => {
             let len = app.filtered_extensions().len();
             if len > 0 {

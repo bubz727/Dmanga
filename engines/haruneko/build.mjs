@@ -1,17 +1,26 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const harunekoDir = process.env.HARUNEKO_SRC_DIR || path.resolve(__dirname, '.haruneko-src');
+const customSrcDir = process.env.HARUNEKO_SRC_DIR;
+const harunekoDir = customSrcDir || path.resolve(__dirname, '.haruneko-src');
 const engineDir = path.join(harunekoDir, 'web', 'src', 'engine');
 const outFile = path.resolve(__dirname, 'dist', 'haruneko-engine.js');
 
 if (!fs.existsSync(engineDir)) {
-    console.error(`HaruNeko engine source not found at: ${engineDir}`);
-    console.error('Clone manga-download/haruneko first or set HARUNEKO_SRC_DIR.');
-    process.exit(1);
+    if (customSrcDir) {
+        console.error(`HaruNeko engine source not found at: ${engineDir}`);
+        process.exit(1);
+    }
+    console.log('Cloning upstream manga-download/haruneko (shallow) into .haruneko-src...');
+    execFileSync(
+        'git',
+        ['clone', '--depth', '1', 'https://github.com/manga-download/haruneko.git', harunekoDir],
+        { stdio: 'inherit' },
+    );
 }
 
 /** @type {esbuild.Plugin} */

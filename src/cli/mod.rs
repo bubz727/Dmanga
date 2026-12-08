@@ -200,7 +200,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
+        /// Backend or extension override (e.g. haru/haruneko, kei/keiyoushi, mangadex)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 
@@ -219,7 +219,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
+        /// Backend or extension override (e.g. haru/haruneko, kei/keiyoushi, mangadex)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 
@@ -259,7 +259,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
+        /// Backend or extension override (e.g. haru/haruneko, kei/keiyoushi, mangadex)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 

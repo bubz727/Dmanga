@@ -47,6 +47,44 @@ pub(super) async fn create_composite_provider(
     Ok((Arc::new(CompositeProvider::new(config, cdp)), cookies))
 }
 
+/// Resolves an extension for `raw_url`, honoring an optional `-e / --ext` override:
+/// - `None`: checks Keiyoushi first, then falls back to HaruNeko by URL host.
+/// - `Some("haruneko")`: auto-detects the matching connector from HaruNeko's catalog by URL host.
+/// - `Some("keiyoushi")`: auto-detects from Keiyoushi's catalog by URL host only.
+/// - `Some(other)`: resolves an explicit extension name or ID (e.g. `mangadex`, `haruneko:comicdays`).
+pub(super) async fn resolve_extension_for_url_with_override(
+    store: &ExtensionStore,
+    raw_url: &str,
+    ext_override: Option<&str>,
+) -> Result<ResolvedExtension> {
+    match ext_override.map(str::trim).filter(|s| !s.is_empty()) {
+        None => resolve_extension_for_url(store, raw_url).await,
+        Some(ext) if ext.eq_ignore_ascii_case("haruneko") => {
+            let catalog_path = discover_haruneko_catalog(store.paths().root())
+                .context("haruneko-catalog.json not found; build engines/haruneko first")?;
+            let catalog = HaruNekoCatalog::load(&catalog_path).await?;
+            let matches = catalog.find_by_url(raw_url)?;
+            let entry = matches
+                .first()
+                .with_context(|| format!("no HaruNeko website matches URL '{raw_url}'"))?;
+            Ok(ResolvedExtension {
+                pkg: qualify_haruneko_id(&entry.id),
+                name: entry.title.clone(),
+                artifact_path: PathBuf::new(),
+            })
+        }
+        Some(ext) if ext.eq_ignore_ascii_case("keiyoushi") => {
+            let installed = store.ensure_installed_for_url(raw_url).await?;
+            Ok(ResolvedExtension {
+                pkg: installed.package_name,
+                name: installed.name,
+                artifact_path: installed.jar_path,
+            })
+        }
+        Some(ext) => resolve_extension_by_name(store, ext).await,
+    }
+}
+
 /// Resolves an extension for `raw_url`: checks Keiyoushi first, then falls back to HaruNeko's
 /// static catalog when no Keiyoushi extension matches the URL host.
 pub(super) async fn resolve_extension_for_url(

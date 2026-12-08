@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::cli::commands::manga::{
-    create_composite_provider, pick_source, resolve_extension_by_name, resolve_extension_for_url,
+    create_composite_provider, pick_source, resolve_extension_for_url_with_override,
     resolve_manga_details,
 };
 use crate::cli::ui::spinner::Spinner;
@@ -21,10 +21,7 @@ pub async fn handle_info(
     preferred_lang: Option<&str>,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let resolved = match ext_override {
-        Some(ext) => resolve_extension_by_name(store, ext).await?,
-        None => resolve_extension_for_url(store, raw_url).await?,
-    };
+    let resolved = resolve_extension_for_url_with_override(store, raw_url, ext_override).await?;
     let (provider, _cookies) = create_composite_provider(store, runner_override).await?;
 
     spinner.set_message(format!("Loading {}...", resolved.name));

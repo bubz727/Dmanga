@@ -54,21 +54,21 @@ const INFO_AFTER_HELP: &str = "\
 Examples:
   dmanga info https://mangadex.org/title/...
   dmanga info https://mangadex.org/title/... -l id
-  dmanga info https://mangaplus.shueisha.co.jp/titles/100020 -e haruneko:shueishamangaplus";
+  dmanga info https://mangaplus.shueisha.co.jp/titles/100020 -e haruneko";
 
 const DOWNLOAD_AFTER_HELP: &str = "\
 Examples:
   dmanga download <url> --range 1-10
   dmanga download <url> --range \"1-5,10,14.5\" -o ./library
   dmanga download <url> --latest 3 -c 8
-  dmanga download <url> --latest 1 -e haruneko:comicdays
+  dmanga download <url> --latest 1 -e haruneko
   dmanga download <url> --latest 1 --via-provider --force";
 
 const READ_AFTER_HELP: &str = "\
 Examples:
   dmanga read <url>
   dmanga read <url> --chapter 12 -l en
-  dmanga read <url> --chapter 1 -e haruneko:shueishamangaplus
+  dmanga read <url> --chapter 1 -e haruneko
   dmanga read <url> --chapter 1 -o ./downloads";
 
 const GO_AFTER_HELP: &str = "\
@@ -200,7 +200,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Explicit extension or backend override (e.g. mangadex, haruneko:comicdays)
+        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 
@@ -219,7 +219,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Explicit extension or backend override (e.g. mangadex, haruneko:comicdays)
+        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 
@@ -259,7 +259,7 @@ pub enum Command {
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Explicit extension or backend override (e.g. mangadex, haruneko:shueishamangaplus)
+        /// Backend or extension override (e.g. haruneko, keiyoushi, mangadex, haruneko:comicdays)
         #[arg(short = 'e', long = "ext", value_name = "EXT")]
         extension: Option<String>,
 

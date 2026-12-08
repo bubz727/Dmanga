@@ -6,8 +6,7 @@ use anyhow::Result;
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::{
     create_composite_provider, extract_chapter_token, find_matching_chapter_index, pick_source,
-    resolve_direct_chapter, resolve_extension_by_name, resolve_extension_for_url,
-    resolve_manga_details,
+    resolve_direct_chapter, resolve_extension_for_url_with_override, resolve_manga_details,
 };
 use crate::cli::ui::spinner::{InlineProgress, Spinner};
 use crate::cli::ui::style::{bold_cyan, bold_yellow, dim, green, red, yellow};
@@ -34,10 +33,7 @@ pub async fn handle_download(
     via_provider: bool,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let resolved = match ext_override {
-        Some(ext) => resolve_extension_by_name(store, ext).await?,
-        None => resolve_extension_for_url(store, raw_url).await?,
-    };
+    let resolved = resolve_extension_for_url_with_override(store, raw_url, ext_override).await?;
     let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
     spinner.set_message(format!("Loading {}...", resolved.name));

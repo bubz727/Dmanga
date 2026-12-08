@@ -1,11 +1,36 @@
 import '@haruneko/engine/ArrayExtensions';
 import '@haruneko/engine/RegExpSafe';
+
+// Provide minimal HakuNeko global expected by engine helpers such as ImageDescrambler.
+const globalSettingsDefaults: Record<string, unknown> = {
+    'descrambling-format': 'image/jpeg',
+    'descrambling-quality': 95,
+    UserAgent: null,
+    'captcha-token': null,
+    language: 'enUS',
+};
+const globalSettingsScope = {
+    Get(key: string) {
+        return { Value: globalSettingsDefaults[key] ?? null };
+    },
+};
+(globalThis as unknown as Record<string, unknown>).HakuNeko = {
+    SettingsManager: {
+        OpenScope: () => globalSettingsScope,
+    },
+    ItemflagManager: {
+        LoadContainerFlags: async () => {},
+        GetUnFlaggedItems: async () => [],
+    },
+};
+
 import * as Websites from '@haruneko/engine/websites/_index';
 import {
     Chapter,
     Manga,
     type MangaPlugin,
     type MangaScraper,
+    type Page,
 } from '@haruneko/engine/providers/MangaPlugin';
 import { Priority } from '@haruneko/engine/taskpool/TaskPool';
 
@@ -48,6 +73,18 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 const registry = new Map<string, MangaScraper>();
 const initialized = new Set<string>();
+const pageCache = new Map<string, Page[]>();
+const MAX_CACHED_CHAPTERS = 16;
+
+function cachePages(key: string, pages: Page[]): void {
+    if (pageCache.has(key)) {
+        pageCache.delete(key);
+    } else if (pageCache.size >= MAX_CACHED_CHAPTERS) {
+        const oldest = pageCache.keys().next().value;
+        if (oldest !== undefined) pageCache.delete(oldest);
+    }
+    pageCache.set(key, pages);
+}
 
 for (const exported of Object.values(Websites)) {
     if (typeof exported !== 'function') continue;
@@ -151,6 +188,7 @@ const bridge = {
         const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
         const chapter = new Chapter(scraper, manga, chapterId, chapterTitle);
         const pages = await scraper.FetchPages(chapter);
+        cachePages(`${websiteId}\0${mangaId}\0${chapterId}`, pages);
         return pages.map((page, index) => ({
             index,
             url: page.Link?.href ?? '',
@@ -166,9 +204,14 @@ const bridge = {
         pageIndex: number,
     ): Promise<ImagePayload> {
         const scraper = await getScraper(websiteId);
-        const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
-        const chapter = new Chapter(scraper, manga, chapterId, chapterTitle);
-        const pages = await scraper.FetchPages(chapter);
+        const cacheKey = `${websiteId}\0${mangaId}\0${chapterId}`;
+        let pages = pageCache.get(cacheKey);
+        if (!pages) {
+            const manga = new Manga(scraper, fakePlugin(scraper), mangaId, mangaTitle);
+            const chapter = new Chapter(scraper, manga, chapterId, chapterTitle);
+            pages = await scraper.FetchPages(chapter);
+            cachePages(cacheKey, pages);
+        }
         const page = pages[pageIndex];
         if (!page) {
             throw new Error(`Page index ${pageIndex} out of bounds`);

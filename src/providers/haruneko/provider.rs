@@ -217,7 +217,10 @@ impl ExtensionProvider for HaruNekoProvider {
                     url: chapter.url.clone(),
                     image_url: if is_empty { None } else { Some(p.url) },
                     headers: HashMap::new(),
-                    requires_provider_fetch: is_empty,
+                    // Always route HaruNeko images through `scraper.FetchImage` so
+                    // per-site Canvas descramblers (e.g. Comic Days / CoreView), XOR
+                    // decryptors (e.g. MANGA Plus), and custom referer headers always run.
+                    requires_provider_fetch: true,
                 }
             })
             .collect())

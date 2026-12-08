@@ -3,7 +3,7 @@ pub mod download;
 pub mod info;
 pub mod read;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -12,15 +12,27 @@ use url::Url;
 use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::model::{Chapter, Manga, MangaStatus, SourceInfo};
-use crate::providers::ExtensionProvider;
-use crate::providers::keiyoushi::registry::InstalledExtension;
+use crate::providers::haruneko::catalog::{
+    HaruNekoCatalog, HaruNekoEnabledRegistry, discover_haruneko_catalog,
+};
 use crate::providers::keiyoushi::store::ExtensionStore;
-use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
+use crate::providers::{
+    CompositeConfig, CompositeProvider, ExtensionProvider, ProviderKind, provider_kind_for_id,
+    qualify_haruneko_id, strip_haruneko_prefix,
+};
 
-pub(super) async fn spawn_sidecar(
+/// Backend-agnostic handle to an extension or connector ready to be loaded via [`CompositeProvider`].
+#[derive(Debug, Clone)]
+pub(super) struct ResolvedExtension {
+    pub pkg: String,
+    pub name: String,
+    pub artifact_path: PathBuf,
+}
+
+pub(super) async fn create_composite_provider(
     store: &ExtensionStore,
     runner_override: Option<&Path>,
-) -> Result<(Arc<JvmSidecar>, Arc<CookieStore>)> {
+) -> Result<(Arc<CompositeProvider>, Arc<CookieStore>)> {
     store.paths().ensure_dirs().await?;
     let cookies = Arc::new(CookieStore::load(&store.paths().cookies_dir()).await?);
     let cdp = Arc::new(CdpController::new(
@@ -28,22 +40,64 @@ pub(super) async fn spawn_sidecar(
         Arc::clone(&cookies),
     ));
 
-    let runner_jar = runner_override
-        .map(Path::to_path_buf)
-        .or_else(discover_runner_jar)
-        .context("dmanga-runner.jar not found; run 'dmanga doctor' for diagnostics")?;
-    let sidecar = Arc::new(JvmSidecar::spawn_quiet(
-        &runner_jar,
-        Some(&store.paths().prefs_dir()),
-        Some(cdp),
-    )?);
-    Ok((sidecar, cookies))
+    let mut config = CompositeConfig::new(store.paths().clone());
+    config.runner_jar_override = runner_override.map(Path::to_path_buf);
+    config.quiet_stderr = true;
+
+    Ok((Arc::new(CompositeProvider::new(config, cdp)), cookies))
 }
 
-pub(super) async fn ensure_extension_by_name(
+/// Resolves an extension for `raw_url`: checks Keiyoushi first, then falls back to HaruNeko's
+/// static catalog when no Keiyoushi extension matches the URL host.
+pub(super) async fn resolve_extension_for_url(
+    store: &ExtensionStore,
+    raw_url: &str,
+) -> Result<ResolvedExtension> {
+    match store.ensure_installed_for_url(raw_url).await {
+        Ok(installed) => Ok(ResolvedExtension {
+            pkg: installed.package_name,
+            name: installed.name,
+            artifact_path: installed.jar_path,
+        }),
+        Err(keiyoushi_err) => {
+            if let Some(catalog_path) = discover_haruneko_catalog(store.paths().root())
+                && let Ok(catalog) = HaruNekoCatalog::load(&catalog_path).await
+                && let Ok(matches) = catalog.find_by_url(raw_url)
+                && let Some(entry) = matches.first()
+            {
+                return Ok(ResolvedExtension {
+                    pkg: qualify_haruneko_id(&entry.id),
+                    name: entry.title.clone(),
+                    artifact_path: PathBuf::new(),
+                });
+            }
+            Err(keiyoushi_err.into())
+        }
+    }
+}
+
+/// Resolves an extension by name or package ID across Keiyoushi and HaruNeko.
+///
+/// Prefixing with `haruneko:` targets HaruNeko directly; otherwise Keiyoushi is tried first
+/// and HaruNeko's static catalog is consulted as a fallback.
+pub(super) async fn resolve_extension_by_name(
     store: &ExtensionStore,
     ext_name: &str,
-) -> Result<InstalledExtension> {
+) -> Result<ResolvedExtension> {
+    if strip_haruneko_prefix(ext_name).is_some() {
+        let catalog_path = discover_haruneko_catalog(store.paths().root())
+            .context("haruneko-catalog.json not found; build engines/haruneko first")?;
+        let catalog = HaruNekoCatalog::load(&catalog_path).await?;
+        let entry = catalog
+            .find_by_id_or_name(ext_name)
+            .with_context(|| format!("HaruNeko site not found: '{ext_name}'"))?;
+        return Ok(ResolvedExtension {
+            pkg: qualify_haruneko_id(&entry.id),
+            name: entry.title.clone(),
+            artifact_path: PathBuf::new(),
+        });
+    }
+
     let reg = store.load_installed().await?;
     let q = ext_name.trim();
     if let Some(existing) = reg.extensions.values().find(|ext| {
@@ -57,10 +111,61 @@ pub(super) async fn ensure_extension_by_name(
         .await
         .unwrap_or(false)
     {
-        return Ok(existing.clone());
+        return Ok(ResolvedExtension {
+            pkg: existing.package_name.clone(),
+            name: existing.name.clone(),
+            artifact_path: existing.jar_path.clone(),
+        });
     }
 
-    Ok(store.install(ext_name).await?)
+    match store.install(ext_name).await {
+        Ok(installed) => Ok(ResolvedExtension {
+            pkg: installed.package_name,
+            name: installed.name,
+            artifact_path: installed.jar_path,
+        }),
+        Err(keiyoushi_err) => {
+            if let Some(catalog_path) = discover_haruneko_catalog(store.paths().root())
+                && let Ok(catalog) = HaruNekoCatalog::load(&catalog_path).await
+                && let Some(entry) = catalog.find_by_id_or_name(ext_name)
+            {
+                return Ok(ResolvedExtension {
+                    pkg: qualify_haruneko_id(&entry.id),
+                    name: entry.title.clone(),
+                    artifact_path: PathBuf::new(),
+                });
+            }
+            Err(keiyoushi_err.into())
+        }
+    }
+}
+
+/// Lists all locally active extensions (installed Keiyoushi `.jar`s + enabled HaruNeko sites).
+pub(super) async fn list_active_extensions(store: &ExtensionStore) -> Result<Vec<ResolvedExtension>> {
+    let mut list = Vec::new();
+    let reg = store.load_installed().await?;
+    for ext in reg.extensions.into_values() {
+        list.push(ResolvedExtension {
+            pkg: ext.package_name,
+            name: ext.name,
+            artifact_path: ext.jar_path,
+        });
+    }
+
+    if let Ok(hn_reg) =
+        HaruNekoEnabledRegistry::load(&store.paths().haruneko_enabled_json()).await
+    {
+        for site in hn_reg.sites.into_values() {
+            list.push(ResolvedExtension {
+                pkg: qualify_haruneko_id(&site.id),
+                name: site.title,
+                artifact_path: PathBuf::new(),
+            });
+        }
+    }
+
+    list.sort_by_key(|a| a.name.to_lowercase());
+    Ok(list)
 }
 
 pub(super) fn pick_source<'a>(
@@ -80,14 +185,20 @@ pub(super) fn pick_source<'a>(
         .context("extension returned zero sources")
 }
 
-/// Attempts to fetch manga details using the standard relative URL first, then falls back
-/// to the trimmed series path (e.g. `/title/<slug>`) and finally bare ID (`<slug>`) for
-/// extensions like AllManga or GigaViewer that store bare IDs in `SManga.url`.
+/// Attempts to fetch manga details using the standard relative URL first (for Keiyoushi),
+/// or the full URL directly (for HaruNeko's `getMangaFromUrl`), then falls back to the trimmed
+/// series path (e.g. `/title/<slug>`) and bare ID (`<slug>`).
 pub(super) async fn resolve_manga_details<P: ExtensionProvider>(
     provider: &P,
     source_id: &str,
     raw_url: &str,
 ) -> Result<(String, Manga)> {
+    if provider_kind_for_id(source_id) == ProviderKind::HaruNeko {
+        let details = provider.manga_details(source_id, raw_url).await?;
+        let resolved_id = details.url.clone();
+        return Ok((resolved_id, details));
+    }
+
     let relative = extract_relative_url(raw_url)?;
     let mut candidates = vec![relative];
     if let Some(series_path) = extract_series_path_fallback(raw_url)

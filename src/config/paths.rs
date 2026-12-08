@@ -55,6 +55,10 @@ impl AppPaths {
         self.repo_dir().join("installed.json")
     }
 
+    pub fn haruneko_enabled_json(&self) -> PathBuf {
+        self.repo_dir().join("haruneko-enabled.json")
+    }
+
     pub fn extensions_dir(&self) -> PathBuf {
         self.root.join("extensions")
     }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -24,9 +24,8 @@ use crate::cdp::CdpController;
 use crate::cdp::cookies::CookieStore;
 use crate::config::AppConfig;
 use crate::downloader::Downloader;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
-use crate::providers::keiyoushi::{JvmSidecar, discover_runner_jar};
+use crate::providers::{CompositeConfig, CompositeProvider};
 use crate::tui::state::AppState;
 use crate::tui::worker::TuiWorker;
 
@@ -69,16 +68,10 @@ pub async fn run(
         Arc::clone(&cookies),
     ));
 
-    let runner_jar = runner_override
-        .map(Path::to_path_buf)
-        .or_else(discover_runner_jar)
-        .context("dmanga-runner.jar not found; run 'dmanga doctor' for diagnostics")?;
-    let sidecar = Arc::new(JvmSidecar::spawn_quiet(
-        &runner_jar,
-        Some(&store.paths().prefs_dir()),
-        Some(cdp),
-    )?);
-    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+    let mut composite_cfg = CompositeConfig::new(store.paths().clone());
+    composite_cfg.runner_jar_override = runner_override.map(Path::to_path_buf);
+    composite_cfg.quiet_stderr = true;
+    let provider = Arc::new(CompositeProvider::new(composite_cfg, cdp));
     let downloader = Arc::new(Downloader::new(cookies)?);
     let themes = theme::load_all_themes(&store.paths().themes_dir());
     let store = Arc::new(store);
@@ -86,7 +79,7 @@ pub async fn run(
     let (tx, mut rx) = mpsc::unbounded_channel();
     let worker = TuiWorker::new(
         store,
-        provider,
+        Arc::clone(&provider),
         downloader,
         tx,
         config.max_concurrent_chapters,
@@ -119,6 +112,6 @@ pub async fn run(
     }
 
     drop(guard);
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }

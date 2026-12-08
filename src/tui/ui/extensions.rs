@@ -4,6 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
+use crate::providers::{ProviderKind, provider_kind_for_id};
 use crate::tui::state::{AppState, InputMode};
 use crate::tui::theme::Theme;
 use crate::tui::ui::widgets::{SELECT_SYMBOL, chip, panel, render_loading, title_line};
@@ -51,16 +52,31 @@ pub fn render_extensions_view(frame: &mut Frame, app: &AppState, t: &Theme, area
     let rows: Vec<Row> = filtered
         .iter()
         .map(|ext| {
+            let kind = provider_kind_for_id(&ext.package_name);
+            let provider_cell = match kind {
+                ProviderKind::Keiyoushi => {
+                    Cell::from(kind.badge()).style(Style::default().fg(t.accent))
+                }
+                ProviderKind::HaruNeko => {
+                    Cell::from(kind.badge()).style(Style::default().fg(t.accent_alt))
+                }
+            };
             let status_cell = match app.find_installed(&ext.package_name) {
-                Some(inst) if ext.version_code_num() > inst.version_code => {
+                Some(inst)
+                    if kind == ProviderKind::Keiyoushi
+                        && ext.version_code_num() > inst.version_code =>
+                {
                     Cell::from("\u{25cf} update").style(Style::default().fg(t.warning))
+                }
+                Some(_) if kind == ProviderKind::HaruNeko => {
+                    Cell::from("\u{25cf} enabled").style(Style::default().fg(t.success))
                 }
                 Some(_) => Cell::from("\u{25cf} installed").style(Style::default().fg(t.success)),
                 None => Cell::from("\u{25cb} available").style(t.dim()),
             };
             Row::new(vec![
                 Cell::from(ext.name.clone()),
-                Cell::from(ext.version_name.clone()).style(t.dim()),
+                provider_cell,
                 Cell::from(ext.languages().join(",")).style(Style::default().fg(t.accent_alt)),
                 status_cell,
                 Cell::from(ext.package_name.clone()).style(t.dim()),
@@ -68,7 +84,7 @@ pub fn render_extensions_view(frame: &mut Frame, app: &AppState, t: &Theme, area
         })
         .collect();
 
-    let header = Row::new(vec!["Name", "Version", "Langs", "Status", "Package"])
+    let header = Row::new(vec!["Name", "Provider", "Langs", "Status", "ID / Package"])
         .style(t.heading())
         .bottom_margin(1);
 
@@ -76,8 +92,8 @@ pub fn render_extensions_view(frame: &mut Frame, app: &AppState, t: &Theme, area
         rows,
         [
             Constraint::Percentage(24),
+            Constraint::Length(11),
             Constraint::Length(10),
-            Constraint::Length(12),
             Constraint::Length(13),
             Constraint::Percentage(40),
         ],

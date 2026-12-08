@@ -10,7 +10,7 @@ use tokio::task::AbortHandle;
 
 use crate::config::AppConfig;
 use crate::downloader::Downloader;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
+use crate::providers::CompositeProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
 use crate::reader::launch::open_reader_window;
 use crate::reader::{ReaderHandle, ReaderSessionConfig, start_reader_server};
@@ -19,7 +19,7 @@ use crate::tui::state::BgEvent;
 /// Spawns non-blocking background `tokio` tasks for TUI actions and reports results over `tx`.
 pub struct TuiWorker {
     pub(super) store: Arc<ExtensionStore>,
-    pub(super) provider: Arc<KeiyoushiJvmProvider>,
+    pub(super) provider: Arc<CompositeProvider>,
     pub(super) downloader: Arc<Downloader>,
     pub(super) tx: mpsc::UnboundedSender<BgEvent>,
     pub(super) chapter_limiter: RwLock<Arc<Semaphore>>,
@@ -30,7 +30,7 @@ pub struct TuiWorker {
 impl TuiWorker {
     pub fn new(
         store: Arc<ExtensionStore>,
-        provider: Arc<KeiyoushiJvmProvider>,
+        provider: Arc<CompositeProvider>,
         downloader: Arc<Downloader>,
         tx: mpsc::UnboundedSender<BgEvent>,
         max_concurrent_chapters: usize,

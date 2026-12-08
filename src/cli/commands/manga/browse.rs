@@ -7,7 +7,9 @@ use anyhow::{Result, bail};
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::download::download_selected_chapters;
 use crate::cli::commands::manga::read::launch_reader_session;
-use crate::cli::commands::manga::{ensure_extension_by_name, pick_source, spawn_sidecar};
+use crate::cli::commands::manga::{
+    create_composite_provider, list_active_extensions, pick_source, resolve_extension_by_name,
+};
 use crate::cli::ui::picker::{
     PickerAction, SearchGroup, is_interactive_terminal, parse_chapter_prompt, run_search_picker,
 };
@@ -15,9 +17,8 @@ use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::table::print_table;
 use crate::config::AppConfig;
 use crate::downloader::DownloadConfig;
-use crate::providers::ExtensionProvider;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::{CompositeProvider, ExtensionProvider};
 use crate::utils::filter::select_chapters;
 
 pub async fn handle_browse(
@@ -29,14 +30,12 @@ pub async fn handle_browse(
     page: u32,
 ) -> Result<()> {
     let spinner = Spinner::start(format!("Preparing extension '{ext_name}'..."));
-    let installed = ensure_extension_by_name(store, ext_name).await?;
-    spinner.set_message("Starting JVM sidecar...");
-    let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
+    let resolved = resolve_extension_by_name(store, ext_name).await?;
+    let (provider, _cookies) = create_composite_provider(store, runner_override).await?;
 
-    spinner.set_message(format!("Loading {}...", installed.name));
+    spinner.set_message(format!("Loading {}...", resolved.name));
     let sources = provider
-        .load_extension(&installed.package_name, &installed.jar_path)
+        .load_extension(&resolved.pkg, &resolved.artifact_path)
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
@@ -71,7 +70,7 @@ pub async fn handle_browse(
         .collect();
     print_table(&["No", "Title", "Url"], &rows);
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
@@ -85,14 +84,12 @@ pub async fn handle_search(
 ) -> Result<()> {
     if let Some(ext_name) = ext_name {
         let spinner = Spinner::start(format!("Preparing extension '{ext_name}'..."));
-        let installed = ensure_extension_by_name(store, ext_name).await?;
-        spinner.set_message("Starting JVM sidecar...");
-        let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
-        let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+        let resolved = resolve_extension_by_name(store, ext_name).await?;
+        let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
-        spinner.set_message(format!("Loading {}...", installed.name));
+        spinner.set_message(format!("Loading {}...", resolved.name));
         let sources = provider
-            .load_extension(&installed.package_name, &installed.jar_path)
+            .load_extension(&resolved.pkg, &resolved.artifact_path)
             .await?;
         let source = pick_source(&sources, preferred_lang)?.clone();
 
@@ -108,7 +105,7 @@ pub async fn handle_search(
                 "No results found for '{query}' on {} ({}).",
                 source.name, source.lang
             );
-            sidecar.shutdown().await;
+            provider.shutdown().await;
             return Ok(());
         }
 
@@ -140,21 +137,18 @@ pub async fn handle_search(
             print_table(&["No", "Title", "Url"], &rows);
         }
 
-        sidecar.shutdown().await;
+        provider.shutdown().await;
         return Ok(());
     }
 
-    // Global search across all locally installed extensions.
-    let reg = store.load_installed().await?;
-    if reg.extensions.is_empty() {
+    // Global search across all locally installed Keiyoushi extensions and enabled HaruNeko sites.
+    let installed_list = list_active_extensions(store).await?;
+    if installed_list.is_empty() {
         bail!("no extensions installed yet; run 'dmanga ext install <name>' first");
     }
 
-    let spinner = Spinner::start("Starting JVM sidecar...");
-    let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
-    let mut installed_list: Vec<_> = reg.extensions.into_values().collect();
-    installed_list.sort_by_key(|a| a.name.to_lowercase());
+    let spinner = Spinner::start("Initializing extension providers...");
+    let (provider, cookies) = create_composite_provider(store, runner_override).await?;
     let total_exts = installed_list.len();
 
     let mut groups: Vec<SearchGroup> = Vec::new();
@@ -165,10 +159,7 @@ pub async fn handle_search(
             total_exts,
             ext.name
         ));
-        let Ok(sources) = provider
-            .load_extension(&ext.package_name, &ext.jar_path)
-            .await
-        else {
+        let Ok(sources) = provider.load_extension(&ext.pkg, &ext.artifact_path).await else {
             continue;
         };
         let Ok(source) = pick_source(&sources, preferred_lang) else {
@@ -197,7 +188,7 @@ pub async fn handle_search(
 
     if groups.is_empty() {
         println!("No results found for '{query}' across {total_exts} installed extension(s).");
-        sidecar.shutdown().await;
+        provider.shutdown().await;
         return Ok(());
     }
 
@@ -235,13 +226,13 @@ pub async fn handle_search(
         println!("\nTotal matches: {total_hits}");
     }
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
 async fn handle_picker_action(
     store: &ExtensionStore,
-    provider: Arc<KeiyoushiJvmProvider>,
+    provider: Arc<CompositeProvider>,
     cookies: Arc<CookieStore>,
     action: PickerAction,
 ) -> Result<()> {

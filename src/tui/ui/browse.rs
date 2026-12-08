@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
 
 use crate::model::FilterItem;
+use crate::providers::{ProviderKind, provider_kind_for_id};
 use crate::tui::filters::{flatten_filters, get_filter};
 use crate::tui::state::{AppState, BrowseMode, BrowsePane, GlobalRow, InputMode};
 use crate::tui::theme::Theme;
@@ -427,10 +428,18 @@ fn render_source_picker(frame: &mut Frame, app: &AppState, t: &Theme, area: Rect
                 } else {
                     Span::styled("\u{25cb} ", t.dim())
                 };
+                let kind = provider_kind_for_id(&ext.package_name);
+                let badge_color = match kind {
+                    ProviderKind::Keiyoushi => t.accent,
+                    ProviderKind::HaruNeko => t.accent_alt,
+                };
                 ListItem::new(Line::from(vec![
                     marker,
                     Span::raw(ext.name.clone()),
-                    Span::styled(format!("  v{}", ext.version_name), t.dim()),
+                    Span::styled(
+                        format!("  [{}]", kind.badge()),
+                        Style::default().fg(badge_color),
+                    ),
                 ]))
             })
             .collect();

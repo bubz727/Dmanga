@@ -5,16 +5,16 @@ use anyhow::{Result, bail};
 
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::{
-    ensure_extension_by_name, extract_chapter_token, find_matching_chapter_index, pick_source,
-    resolve_direct_chapter, resolve_manga_details, spawn_sidecar,
+    ResolvedExtension, create_composite_provider, extract_chapter_token,
+    find_matching_chapter_index, list_active_extensions, pick_source, resolve_direct_chapter,
+    resolve_extension_by_name, resolve_extension_for_url, resolve_manga_details,
 };
 use crate::cli::ui::spinner::Spinner;
 use crate::config::AppConfig;
 use crate::downloader::Downloader;
 use crate::model::{Chapter, Manga, SourceInfo};
-use crate::providers::ExtensionProvider;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::{CompositeProvider, ExtensionProvider};
 use crate::reader::launch::open_reader_window_with_options;
 use crate::reader::{ReaderSessionConfig, start_reader_server};
 use crate::utils::filter::effective_chapter_number;
@@ -29,14 +29,12 @@ pub async fn handle_read(
     output_root: Option<&Path>,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let installed = store.ensure_installed_for_url(raw_url).await?;
-    spinner.set_message("Starting JVM sidecar...");
-    let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+    let resolved = resolve_extension_for_url(store, raw_url).await?;
+    let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
-    spinner.set_message(format!("Loading {}...", installed.name));
+    spinner.set_message(format!("Loading {}...", resolved.name));
     let sources = provider
-        .load_extension(&installed.package_name, &installed.jar_path)
+        .load_extension(&resolved.pkg, &resolved.artifact_path)
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
@@ -48,7 +46,7 @@ pub async fn handle_read(
                 let chapters = provider.chapters(&source.id, &manga_url).await?;
                 if chapters.is_empty() {
                     spinner.finish();
-                    sidecar.shutdown().await;
+                    provider.shutdown().await;
                     bail!("no chapters found for '{}'", details.title);
                 }
                 if chapter_num.is_none() {
@@ -85,7 +83,7 @@ pub async fn handle_read(
                     }
                     Err(_) => {
                         spinner.finish();
-                        sidecar.shutdown().await;
+                        provider.shutdown().await;
                         return Err(manga_err);
                     }
                 }
@@ -108,7 +106,7 @@ pub async fn handle_read(
     };
 
     launch_reader_session_at(
-        provider,
+        Arc::clone(&provider),
         cookies,
         source,
         details,
@@ -121,7 +119,7 @@ pub async fn handle_read(
     )
     .await?;
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
@@ -148,24 +146,18 @@ pub async fn handle_go(
         None => app_cfg.output_dir.clone(),
     };
 
-    let targets: Vec<crate::providers::keiyoushi::registry::InstalledExtension> = if let Some(
-        ext_name,
-    ) = ext_name
-    {
+    let targets: Vec<ResolvedExtension> = if let Some(ext_name) = ext_name {
         let spinner = Spinner::start(format!("Preparing extension '{ext_name}'..."));
-        let installed = ensure_extension_by_name(store, ext_name).await?;
+        let resolved = resolve_extension_by_name(store, ext_name).await?;
         spinner.finish();
-        vec![installed]
+        vec![resolved]
     } else {
-        let reg = store.load_installed().await?;
-        if reg.extensions.is_empty() {
+        let all_installed = list_active_extensions(store).await?;
+        if all_installed.is_empty() {
             bail!("no extensions installed yet; run 'dmanga ext install <name>' first");
         }
-        let all_installed: Vec<_> = reg.extensions.into_values().collect();
         if app_cfg.go_extensions.is_empty() {
-            let mut list = all_installed;
-            list.sort_by_key(|a| a.name.to_lowercase());
-            list
+            all_installed
         } else {
             let filtered = select_go_extensions(&all_installed, &app_cfg.go_extensions);
             if filtered.is_empty() {
@@ -178,9 +170,8 @@ pub async fn handle_go(
         }
     };
 
-    let spinner = Spinner::start("Starting JVM sidecar...");
-    let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+    let spinner = Spinner::start("Initializing extension providers...");
+    let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
     let total_exts = targets.len();
     let mut matched_without_chapter: Option<String> = None;
@@ -195,10 +186,7 @@ pub async fn handle_go(
             ext.name
         ));
 
-        let Ok(sources) = provider
-            .load_extension(&ext.package_name, &ext.jar_path)
-            .await
-        else {
+        let Ok(sources) = provider.load_extension(&ext.pkg, &ext.artifact_path).await else {
             continue;
         };
 
@@ -265,7 +253,7 @@ pub async fn handle_go(
     spinner.finish();
 
     let Some((source, details, chapters)) = found else {
-        sidecar.shutdown().await;
+        provider.shutdown().await;
         if let Some(note) = matched_without_chapter {
             bail!("{note}");
         }
@@ -273,7 +261,7 @@ pub async fn handle_go(
     };
 
     launch_reader_session_at(
-        provider,
+        Arc::clone(&provider),
         cookies,
         &source,
         details,
@@ -286,7 +274,7 @@ pub async fn handle_go(
     )
     .await?;
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
@@ -295,9 +283,9 @@ pub async fn handle_go(
 /// Each configured entry matches an installed extension by exact package ID, exact display name,
 /// or case-insensitive substring (in that priority order), deduplicating by package name.
 fn select_go_extensions(
-    installed: &[crate::providers::keiyoushi::registry::InstalledExtension],
+    installed: &[ResolvedExtension],
     configured: &[String],
-) -> Vec<crate::providers::keiyoushi::registry::InstalledExtension> {
+) -> Vec<ResolvedExtension> {
     let mut selected = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
@@ -308,7 +296,7 @@ fn select_go_extensions(
         }
         let matched = installed
             .iter()
-            .find(|e| e.package_name.eq_ignore_ascii_case(&needle))
+            .find(|e| e.pkg.eq_ignore_ascii_case(&needle))
             .or_else(|| {
                 installed
                     .iter()
@@ -317,12 +305,12 @@ fn select_go_extensions(
             .or_else(|| {
                 installed.iter().find(|e| {
                     e.name.to_ascii_lowercase().contains(&needle)
-                        || e.package_name.to_ascii_lowercase().contains(&needle)
+                        || e.pkg.to_ascii_lowercase().contains(&needle)
                 })
             });
 
         if let Some(ext) = matched
-            && seen.insert(ext.package_name.clone())
+            && seen.insert(ext.pkg.clone())
         {
             selected.push(ext.clone());
         }
@@ -376,7 +364,7 @@ fn find_best_title_match<'a>(query: &str, mangas: &'a [Manga]) -> Option<&'a Man
 }
 
 pub async fn launch_reader_session(
-    provider: Arc<KeiyoushiJvmProvider>,
+    provider: Arc<CompositeProvider>,
     cookies: Arc<CookieStore>,
     source: &SourceInfo,
     details: Manga,
@@ -401,7 +389,7 @@ pub async fn launch_reader_session(
 
 #[allow(clippy::too_many_arguments)]
 async fn launch_reader_session_at(
-    provider: Arc<KeiyoushiJvmProvider>,
+    provider: Arc<CompositeProvider>,
     cookies: Arc<CookieStore>,
     source: &SourceInfo,
     details: Manga,
@@ -514,16 +502,11 @@ mod tests {
 
     #[test]
     fn go_extensions_filters_and_preserves_priority_order() {
-        let mk =
-            |pkg: &str, name: &str| crate::providers::keiyoushi::registry::InstalledExtension {
-                package_name: pkg.to_string(),
-                name: name.to_string(),
-                version_code: 1,
-                version_name: "1.0".to_string(),
-                extension_lib: "1.6".to_string(),
-                jar_path: std::path::PathBuf::from("demo.jar"),
-                sha256: String::new(),
-            };
+        let mk = |pkg: &str, name: &str| ResolvedExtension {
+            pkg: pkg.to_string(),
+            name: name.to_string(),
+            artifact_path: std::path::PathBuf::from("demo.jar"),
+        };
         let installed = vec![
             mk("eu.kanade.tachiyomi.extension.en.slowsite", "SlowSite"),
             mk("eu.kanade.tachiyomi.extension.en.mangadex", "MangaDex"),

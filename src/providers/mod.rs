@@ -1,5 +1,11 @@
+pub mod composite;
 pub mod haruneko;
 pub mod keiyoushi;
+
+pub use composite::{
+    CompositeConfig, CompositeProvider, HARUNEKO_PREFIX, ProviderKind, provider_kind_for_id,
+    qualify_haruneko_id, strip_haruneko_prefix,
+};
 
 use std::future::Future;
 use std::path::Path;

@@ -7,6 +7,9 @@ use crate::cdp::browser::discover_chromium_browser;
 use crate::cli::commands::update::{VersionCheck, check_version_quick};
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::style::{bold_green, bold_red, bold_yellow, cyan};
+use crate::providers::haruneko::catalog::{
+    HaruNekoCatalog, HaruNekoEnabledRegistry, discover_haruneko_catalog, discover_haruneko_engine,
+};
 use crate::providers::keiyoushi::store::ExtensionStore;
 use crate::providers::keiyoushi::{JvmSidecar, discover_java_binary, discover_runner_jar};
 
@@ -141,7 +144,42 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
         ),
     }
 
-    // 5. Chromium CDP browser check
+    // 5. HaruNeko backend check
+    match discover_haruneko_engine(store.paths().root()) {
+        Some(path) => println!("{ok} {} {}", cyan("HaruNeko engine:"), path.display()),
+        None => println!(
+            "{warn} {} haruneko-engine.js not found (optional; build in engines/haruneko)",
+            cyan("HaruNeko engine:")
+        ),
+    }
+
+    match discover_haruneko_catalog(store.paths().root()) {
+        Some(path) => match HaruNekoCatalog::load(&path).await {
+            Ok(cat) => {
+                let enabled_count =
+                    HaruNekoEnabledRegistry::load(&store.paths().haruneko_enabled_json())
+                        .await
+                        .map(|r| r.sites.len())
+                        .unwrap_or(0);
+                println!(
+                    "{ok} {} {} website(s) ({} enabled)",
+                    cyan("HaruNeko sites :"),
+                    cat.websites.len(),
+                    enabled_count
+                );
+            }
+            Err(e) => println!(
+                "{warn} {} failed to parse catalog ({e})",
+                cyan("HaruNeko sites :")
+            ),
+        },
+        None => println!(
+            "{warn} {} haruneko-catalog.json not found",
+            cyan("HaruNeko sites :")
+        ),
+    }
+
+    // 6. Chromium CDP browser check
     match discover_chromium_browser() {
         Some(path) => println!("{ok} {} {}", cyan("CDP browser    :"), path.display()),
         None => println!(

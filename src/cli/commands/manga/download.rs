@@ -5,17 +5,16 @@ use anyhow::Result;
 
 use crate::cdp::cookies::CookieStore;
 use crate::cli::commands::manga::{
-    extract_chapter_token, find_matching_chapter_index, pick_source, resolve_direct_chapter,
-    resolve_manga_details, spawn_sidecar,
+    create_composite_provider, extract_chapter_token, find_matching_chapter_index, pick_source,
+    resolve_direct_chapter, resolve_extension_for_url, resolve_manga_details,
 };
 use crate::cli::ui::spinner::{InlineProgress, Spinner};
 use crate::cli::ui::style::{bold_cyan, bold_yellow, dim, green, red, yellow};
 use crate::config::AppConfig;
 use crate::downloader::{DownloadConfig, Downloader};
 use crate::model::{Chapter, Manga, SourceInfo};
-use crate::providers::ExtensionProvider;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::{CompositeProvider, ExtensionProvider};
 use crate::utils::filter::select_chapters;
 use crate::utils::naming::{format_chapter_folder, sanitize_path_component};
 
@@ -33,14 +32,12 @@ pub async fn handle_download(
     via_provider: bool,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let installed = store.ensure_installed_for_url(raw_url).await?;
-    spinner.set_message("Starting JVM sidecar...");
-    let (sidecar, cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = Arc::new(KeiyoushiJvmProvider::new(Arc::clone(&sidecar)));
+    let resolved = resolve_extension_for_url(store, raw_url).await?;
+    let (provider, cookies) = create_composite_provider(store, runner_override).await?;
 
-    spinner.set_message(format!("Loading {}...", installed.name));
+    spinner.set_message(format!("Loading {}...", resolved.name));
     let sources = provider
-        .load_extension(&installed.package_name, &installed.jar_path)
+        .load_extension(&resolved.pkg, &resolved.artifact_path)
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
@@ -85,7 +82,7 @@ pub async fn handle_download(
                     }
                     Err(_) => {
                         spinner.finish();
-                        sidecar.shutdown().await;
+                        provider.shutdown().await;
                         return Err(manga_err);
                     }
                 }
@@ -94,7 +91,7 @@ pub async fn handle_download(
 
     if selected.is_empty() {
         println!("No chapters matched the selected filter.");
-        sidecar.shutdown().await;
+        provider.shutdown().await;
         return Ok(());
     }
 
@@ -110,7 +107,7 @@ pub async fn handle_download(
     };
 
     download_selected_chapters(
-        provider,
+        Arc::clone(&provider),
         cookies,
         source,
         &details,
@@ -120,12 +117,12 @@ pub async fn handle_download(
     )
     .await?;
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
 pub async fn download_selected_chapters(
-    provider: Arc<KeiyoushiJvmProvider>,
+    provider: Arc<CompositeProvider>,
     cookies: Arc<CookieStore>,
     source: &SourceInfo,
     details: &Manga,

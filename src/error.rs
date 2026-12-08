@@ -60,6 +60,12 @@ pub enum DmangaError {
 
     #[error("reader error: {0}")]
     Reader(String),
+
+    #[error("backend engine '{engine}' is unavailable: {reason}")]
+    EngineUnavailable {
+        engine: &'static str,
+        reason: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, DmangaError>;

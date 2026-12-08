@@ -1,16 +1,16 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::cli::commands::manga::{pick_source, resolve_manga_details, spawn_sidecar};
+use crate::cli::commands::manga::{
+    create_composite_provider, pick_source, resolve_extension_for_url, resolve_manga_details,
+};
 use crate::cli::ui::spinner::Spinner;
 use crate::cli::ui::style::{bold, bold_yellow, cyan, dim, green, red, yellow};
 use crate::cli::ui::table::print_table;
 use crate::model::{Manga, MangaStatus, SourceInfo};
-use crate::providers::ExtensionProvider;
-use crate::providers::keiyoushi::provider::KeiyoushiJvmProvider;
 use crate::providers::keiyoushi::store::ExtensionStore;
+use crate::providers::{ExtensionProvider, provider_kind_for_id};
 
 pub async fn handle_info(
     store: &ExtensionStore,
@@ -19,19 +19,17 @@ pub async fn handle_info(
     preferred_lang: Option<&str>,
 ) -> Result<()> {
     let spinner = Spinner::start("Resolving extension for URL...");
-    let installed = store.ensure_installed_for_url(raw_url).await?;
-    spinner.set_message("Starting JVM sidecar...");
-    let (sidecar, _cookies) = spawn_sidecar(store, runner_override).await?;
-    let provider = KeiyoushiJvmProvider::new(Arc::clone(&sidecar));
+    let resolved = resolve_extension_for_url(store, raw_url).await?;
+    let (provider, _cookies) = create_composite_provider(store, runner_override).await?;
 
-    spinner.set_message(format!("Loading {}...", installed.name));
+    spinner.set_message(format!("Loading {}...", resolved.name));
     let sources = provider
-        .load_extension(&installed.package_name, &installed.jar_path)
+        .load_extension(&resolved.pkg, &resolved.artifact_path)
         .await?;
     let source = pick_source(&sources, preferred_lang)?;
 
     spinner.set_message("Fetching manga details...");
-    let (manga_url, details) = resolve_manga_details(&provider, &source.id, raw_url).await?;
+    let (manga_url, details) = resolve_manga_details(provider.as_ref(), &source.id, raw_url).await?;
     spinner.set_message("Fetching chapter list...");
     let chapters = provider.chapters(&source.id, &manga_url).await?;
     spinner.finish();
@@ -58,7 +56,7 @@ pub async fn handle_info(
         );
     }
 
-    sidecar.shutdown().await;
+    provider.shutdown().await;
     Ok(())
 }
 
@@ -75,11 +73,12 @@ fn style_status(status: MangaStatus) -> String {
 
 fn print_manga_card(source: &SourceInfo, manga: &Manga, chapter_count: usize) {
     println!("{} {}", cyan("Title   :"), bold(&manga.title));
+    let backend = provider_kind_for_id(&source.id);
     println!(
         "{} {} {}",
         cyan("Source  :"),
         source.name,
-        dim(&format!("({})", source.lang))
+        dim(&format!("({}) [{}]", source.lang, backend.badge()))
     );
     println!("{} {}", cyan("Status  :"), style_status(manga.status));
     println!(

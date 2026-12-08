@@ -1,6 +1,9 @@
 # Dmanga
 
-Interactive TUI and CLI manga hub and downloader written in **Rust**, executing **Keiyoushi** `.jar` extensions (`extensionLib 1.6`) through an isolated **Kotlin/JVM** sidecar over bidirectional JSON-RPC 2.0 (NDJSON stdio).
+Interactive TUI and CLI manga hub, reader, and downloader written in **Rust**, supporting dual extension backends:
+
+- **Keiyoushi** (`.jar` extensions, `extensionLib 1.6`) executed through an isolated **Kotlin/JVM** sidecar (`keiyoushi-engine.jar`) over NDJSON JSON-RPC 2.0.
+- **HaruNeko** (780+ website connectors) executed as a headless JS bundle (`haruneko-engine.js`) inside a hidden Chromium CDP tab with native Canvas descrambling.
 
 ## Installation (Prebuilt Bundle with Mini-JRE)
 
@@ -44,7 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/bubz727/Dmanga/main/uninstall.sh | 
 
 - **Rust** (edition 2024 / Cargo)
 - **Java 17+** (`java` & `jlink` on `PATH` or `JAVA_HOME`)
-- **Chromium-based browser**
+- **Node.js 20+** (build-time only, to bundle `haruneko-engine.js`)
+- **Chromium-based browser** (for Cloudflare/WebView and HaruNeko connectors)
 
 ### Build a Self-Contained Release Bundle
 
@@ -61,13 +65,16 @@ curl -fsSL https://raw.githubusercontent.com/bubz727/Dmanga/main/uninstall.sh | 
 ### Quick Start
 
 ```bash
-# 1. Build the Keiyoushi Kotlin/JVM sidecar engine
+# 1. Build the Keiyoushi Kotlin/JVM engine (keiyoushi-engine.jar)
 cd engines/keiyoushi && ./gradlew shadowJar && cd ../..   # Windows: .\gradlew.bat shadowJar
 
-# 2. Verify environment
+# 2. Build the HaruNeko headless JS engine (auto-clones upstream on first run)
+cd engines/haruneko && npm ci && npm run build && cd ../..
+
+# 3. Verify environment
 cargo run -- doctor
 
-# 3. Launch TUI
+# 4. Launch TUI
 cargo run
 ```
 
@@ -87,6 +94,9 @@ dmanga <command> --help
 dmanga doctor
 dmanga ext sync
 dmanga search "frieren"
+dmanga read <url>                      # Auto-detects backend (Keiyoushi, then HaruNeko fallback)
+dmanga read <url> -e haru              # Force HaruNeko auto-detection by URL host
+dmanga download <url> --latest 3 -e kei
 dmanga update
 dmanga uninstall
 ```
@@ -95,7 +105,8 @@ dmanga uninstall
 
 ## Acknowledgments
 
-Special thanks to the **Keiyoushi** team and community for maintaining the open manga extension ecosystem:
+Special thanks to the open-source manga extension ecosystems powering Dmanga:
 
-- [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source) — Open-source extension implementations and `extensionLib` ecosystem
+- [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source) — Open-source Keiyoushi extension implementations and `extensionLib` ecosystem
+- [manga-download/haruneko](https://github.com/manga-download/haruneko) — Open-source HaruNeko website connectors and image descramblers
 

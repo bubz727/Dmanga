@@ -4,7 +4,8 @@
 
 - **Rust** (stable toolchain, edition 2024) with `clippy`
 - **Java 17+** (`java` and `jlink` available on `PATH` or `JAVA_HOME`)
-- **Chromium-based browser** (optional: Brave, Chrome, Edge, Chromium, or Vivaldi) for testing Cloudflare/WebView/QuickJS-backed extensions
+- **Node.js 20+** (for building the HaruNeko engine bundle)
+- **Chromium-based browser** (Brave, Chrome, Edge, Chromium, or Vivaldi) for Cloudflare/WebView/QuickJS and HaruNeko connectors
 
 ---
 
@@ -17,29 +18,37 @@
    cd Dmanga
    ```
 
-2. Build the Kotlin/JVM extension runner fat JAR:
+2. Build the Keiyoushi Kotlin/JVM engine fat JAR:
 
    ```powershell
    # Windows
-   cd runner
+   cd engines\keiyoushi
    .\gradlew.bat test shadowJar
-   cd ..
+   cd ..\..
    ```
 
    ```bash
    # Linux / macOS
-   cd runner && ./gradlew test shadowJar && cd ..
+   cd engines/keiyoushi && ./gradlew test shadowJar && cd ../..
    ```
 
-   This generates `runner/build/libs/dmanga-runner.jar`, which `dmanga` discovers automatically in dev mode.
+   This generates `engines/keiyoushi/build/libs/keiyoushi-engine.jar`, which `dmanga` discovers automatically in dev mode.
 
-3. Verify your local environment:
+3. Build the HaruNeko headless JS engine bundle and static catalog:
+
+   ```bash
+   cd engines/haruneko && npm ci && npm run build && cd ../..
+   ```
+
+   This auto-clones `manga-download/haruneko` into `engines/haruneko/.haruneko-src` on first run and outputs `engines/haruneko/dist/haruneko-engine.js` and `haruneko-catalog.json`.
+
+4. Verify your local environment:
 
    ```bash
    cargo run -- doctor
    ```
 
-4. Run TUI or CLI:
+5. Run TUI or CLI:
 
    ```bash
    cargo run
@@ -58,6 +67,9 @@ Run these checks before opening a pull request (matching [.github/workflows/ci.y
 cargo clippy --all-targets -- -D warnings
 cargo test
 
-# Kotlin runner tests and fat JAR build
-cd runner && ./gradlew test shadowJar --no-daemon
+# Keiyoushi engine tests and fat JAR build
+cd engines/keiyoushi && ./gradlew test shadowJar --no-daemon
+
+# HaruNeko engine bundle and static catalog build
+cd engines/haruneko && npm ci && npm run build
 ```

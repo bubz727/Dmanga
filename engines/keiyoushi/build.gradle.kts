@@ -38,7 +38,7 @@ application {
 }
 
 tasks.shadowJar {
-    archiveBaseName.set("dmanga-runner")
+    archiveBaseName.set("keiyoushi-engine")
     archiveClassifier.set("")
     archiveVersion.set("")
     mergeServiceFiles()

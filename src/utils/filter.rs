@@ -60,7 +60,8 @@ pub fn effective_chapter_number(chapter: &Chapter) -> Option<f32> {
     extract_number_from_name(&chapter.name)
 }
 
-fn extract_number_from_name(name: &str) -> Option<f32> {
+/// Parses a chapter number from common prefixes (`Chapter 12`, `Ch. 4.5`, `#101`, `第3話`, etc.).
+pub fn extract_number_from_name(name: &str) -> Option<f32> {
     let lower = name.to_ascii_lowercase();
     for prefix in [
         "chapter", "chap", "ch.", "ch ", "ep.", "ep ", "#", "＃", "第",

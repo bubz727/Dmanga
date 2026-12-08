@@ -2,7 +2,9 @@
 # Builds a self-contained Linux/macOS release bundle for Dmanga:
 #   dist/dmanga-<os>-<arch>.tar.gz
 #     ├── dmanga
-#     ├── dmanga-runner.jar
+#     ├── keiyoushi-engine.jar
+#     ├── haruneko-engine.js
+#     ├── haruneko-catalog.json
 #     └── jre/  (minimal jlink runtime)
 
 set -euo pipefail
@@ -37,19 +39,24 @@ ARCHIVE_PATH="${DIST_DIR}/${BUNDLE_NAME}.tar.gz"
 
 echo "=== Building Dmanga Release (${BUNDLE_NAME}) ==="
 
-echo "[1/4] Building Rust binary (--release)..."
+echo "[1/5] Building Rust binary (--release)..."
 cargo build --release
 
-echo "[2/4] Building dmanga-runner.jar..."
+echo "[2/5] Building keiyoushi-engine.jar..."
 (cd "${REPO_ROOT}/engines/keiyoushi" && ./gradlew shadowJar --no-daemon)
+
+echo "[3/5] Building haruneko-engine.js and catalog..."
+(cd "${REPO_ROOT}/engines/haruneko" && npm ci && npm run build)
 
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR"
 cp "${REPO_ROOT}/target/release/dmanga" "${STAGE_DIR}/dmanga"
 chmod +x "${STAGE_DIR}/dmanga"
-cp "${REPO_ROOT}/engines/keiyoushi/build/libs/dmanga-runner.jar" "${STAGE_DIR}/dmanga-runner.jar"
+cp "${REPO_ROOT}/engines/keiyoushi/build/libs/keiyoushi-engine.jar" "${STAGE_DIR}/keiyoushi-engine.jar"
+cp "${REPO_ROOT}/engines/haruneko/dist/haruneko-engine.js" "${STAGE_DIR}/haruneko-engine.js"
+cp "${REPO_ROOT}/engines/haruneko/dist/haruneko-catalog.json" "${STAGE_DIR}/haruneko-catalog.json"
 
-echo "[3/4] Creating minimal JRE via jlink..."
+echo "[4/5] Creating minimal JRE via jlink..."
 MODULES="java.base,java.desktop,java.logging,java.naming,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.unsupported"
 jlink \
   --add-modules "$MODULES" \
@@ -59,7 +66,7 @@ jlink \
   --compress=2 \
   --output "${STAGE_DIR}/jre"
 
-echo "[4/4] Packaging ${ARCHIVE_PATH}..."
+echo "[5/5] Packaging ${ARCHIVE_PATH}..."
 rm -f "$ARCHIVE_PATH"
 tar -C "$DIST_DIR" -czf "$ARCHIVE_PATH" "$BUNDLE_NAME"
 

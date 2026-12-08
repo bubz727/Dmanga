@@ -88,7 +88,7 @@ try {
         }
     }
 
-    # 7. Extract and Install Bundle (dmanga.exe + dmanga-runner.jar + bundled jre/)
+    # 7. Extract and Install Bundle (dmanga.exe + keiyoushi-engine.jar + haruneko-engine.js + bundled jre/)
     Write-Host "[*] Extracting bundle to $installDir..." -ForegroundColor Gray
     $extractDir = Join-Path $tempRoot "extract"
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force

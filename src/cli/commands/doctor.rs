@@ -113,7 +113,7 @@ pub async fn handle(store: &ExtensionStore, runner_override: Option<&Path>) -> R
             jar.display()
         ),
         None => println!(
-            "{fail} {} dmanga-runner.jar not found (build with 'engines/keiyoushi/gradlew shadowJar' or pass --runner-jar)",
+            "{fail} {} keiyoushi-engine.jar not found (build with 'engines/keiyoushi/gradlew shadowJar' or pass --runner-jar)",
             cyan("Runner JAR     :")
         ),
     }

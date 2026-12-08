@@ -160,7 +160,7 @@ impl CompositeProvider {
                     .or_else(discover_runner_jar)
                     .ok_or_else(|| DmangaError::EngineUnavailable {
                         engine: "keiyoushi",
-                        reason: "dmanga-runner.jar not found; run 'dmanga doctor' for diagnostics"
+                        reason: "keiyoushi-engine.jar not found; run 'dmanga doctor' for diagnostics"
                             .to_string(),
                     })?;
 

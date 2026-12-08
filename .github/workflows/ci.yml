@@ -62,3 +62,21 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew test shadowJar --no-daemon
+
+  haruneko-engine:
+    name: HaruNeko Engine (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engines/haruneko/package-lock.json
+      - name: Build haruneko-engine.js and catalog
+        working-directory: engines/haruneko
+        run: |
+          npm ci
+          npm run build
+          test -s dist/haruneko-engine.js
+          test -s dist/haruneko-catalog.json

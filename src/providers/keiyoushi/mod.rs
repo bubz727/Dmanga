@@ -27,26 +27,34 @@ const REVERSE_RPC_TIMEOUT_SECS: u64 = 120;
 const MAX_RESTARTS_IN_WINDOW: usize = 3;
 const RESTART_WINDOW_SECS: u64 = 60;
 
-/// Discovers `dmanga-runner.jar` from env override, executable directory (following symlinks),
-/// or dev build output.
+/// Discovers `keiyoushi-engine.jar` (with legacy `dmanga-runner.jar` fallback) from env
+/// overrides, executable directory (following symlinks), or dev build output.
 pub fn discover_runner_jar() -> Option<PathBuf> {
-    if let Ok(env_path) = std::env::var("DMANGA_RUNNER_JAR") {
-        let p = PathBuf::from(env_path);
-        if p.is_file() {
-            return Some(p);
+    for var in ["DMANGA_KEIYOUSHI_ENGINE", "DMANGA_RUNNER_JAR"] {
+        if let Ok(env_path) = std::env::var(var) {
+            let p = PathBuf::from(env_path);
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
+
+    const CANDIDATE_NAMES: &[&str] = &["keiyoushi-engine.jar", "dmanga-runner.jar"];
 
     for dir in executable_dirs() {
-        let sibling = dir.join("dmanga-runner.jar");
-        if sibling.is_file() {
-            return Some(sibling);
+        for name in CANDIDATE_NAMES {
+            let sibling = dir.join(name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
         }
     }
 
-    let dev_path = PathBuf::from("engines/keiyoushi/build/libs/dmanga-runner.jar");
-    if dev_path.is_file() {
-        return Some(dev_path);
+    for name in CANDIDATE_NAMES {
+        let dev_path = PathBuf::from("engines/keiyoushi/build/libs").join(name);
+        if dev_path.is_file() {
+            return Some(dev_path);
+        }
     }
 
     None

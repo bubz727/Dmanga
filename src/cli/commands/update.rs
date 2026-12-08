@@ -455,16 +455,29 @@ fn apply_bundle(payload_dir: &Path, install_dir: &Path, current_exe: &Path) -> R
         std::fs::rename(&staged, current_exe)?;
     }
 
-    // 2. Replace dmanga-runner.jar if included in bundle.
-    let new_jar = payload_dir.join("dmanga-runner.jar");
-    if new_jar.is_file() {
-        let staged_jar = install_dir.join("dmanga-runner.jar.new");
-        let target_jar = install_dir.join("dmanga-runner.jar");
-        std::fs::copy(&new_jar, &staged_jar)?;
-        if target_jar.exists() {
-            let _ = std::fs::remove_file(&target_jar);
+    // 2. Replace sidecar/engine bundle artifacts if included in bundle.
+    for artifact in [
+        "keiyoushi-engine.jar",
+        "dmanga-runner.jar",
+        "haruneko-engine.js",
+        "haruneko-catalog.json",
+    ] {
+        let new_file = payload_dir.join(artifact);
+        if new_file.is_file() {
+            let staged_file = install_dir.join(format!("{artifact}.new"));
+            let target_file = install_dir.join(artifact);
+            std::fs::copy(&new_file, &staged_file)?;
+            if target_file.exists() {
+                let _ = std::fs::remove_file(&target_file);
+            }
+            std::fs::rename(&staged_file, &target_file)?;
+            if artifact == "keiyoushi-engine.jar" {
+                let legacy_jar = install_dir.join("dmanga-runner.jar");
+                if legacy_jar.is_file() {
+                    let _ = std::fs::remove_file(&legacy_jar);
+                }
+            }
         }
-        std::fs::rename(&staged_jar, &target_jar)?;
     }
 
     // 3. Replace bundled mini-JRE if included in bundle.

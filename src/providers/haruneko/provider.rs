@@ -10,6 +10,7 @@ use crate::model::{Chapter, FilterItem, Manga, MangaStatus, MangasPage, Page, So
 use crate::providers::ExtensionProvider;
 use crate::providers::haruneko::proxy::base64_decode;
 use crate::providers::haruneko::runtime::{HaruNekoManga, HaruNekoRuntime};
+use crate::utils::filter::extract_number_from_name;
 use crate::utils::fs::write_atomic;
 
 const PAGE_SIZE: usize = 30;
@@ -223,7 +224,8 @@ impl ExtensionProvider for HaruNekoProvider {
             .await?;
         let mut meta = self.chapter_meta.write().await;
         let mut out = Vec::with_capacity(raw.len());
-        for (idx, ch) in raw.into_iter().enumerate() {
+        for ch in raw {
+            let parsed_number = extract_number_from_name(&ch.title).unwrap_or(-1.0);
             meta.insert(
                 (source_id.to_string(), ch.id.clone()),
                 ChapterMeta {
@@ -235,7 +237,7 @@ impl ExtensionProvider for HaruNekoProvider {
             out.push(Chapter {
                 url: ch.id,
                 name: ch.title,
-                number: (idx + 1) as f32,
+                number: parsed_number,
                 date_upload: 0,
                 scanlator: None,
                 memo: serde_json::Value::Null,

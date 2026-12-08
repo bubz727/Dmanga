@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-runner:
-    name: Build dmanga-runner.jar
+    name: Build keiyoushi-engine.jar
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,11 +27,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dmanga-runner-jar
-          path: engines/keiyoushi/build/libs/dmanga-runner.jar
+          path: engines/keiyoushi/build/libs/keiyoushi-engine.jar
+
+  build-haruneko:
+    name: Build haruneko-engine.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engines/haruneko/package-lock.json
+      - name: Build HaruNeko bundle and static catalog
+        working-directory: engines/haruneko
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haruneko-dist
+          path: |
+            engines/haruneko/dist/haruneko-engine.js
+            engines/haruneko/dist/haruneko-catalog.json
 
   package:
     name: Package (${{ matrix.bundle }})
-    needs: build-runner
+    needs: [build-runner, build-haruneko]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -58,11 +80,15 @@ jobs:
         with:
           name: dmanga-runner-jar
           path: engines/keiyoushi/build/libs
+      - uses: actions/download-artifact@v4
+        with:
+          name: haruneko-dist
+          path: engines/haruneko/dist
 
       - name: Build release bundle (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\scripts\build-release.ps1 -SkipRunner
+        run: .\scripts\build-release.ps1 -SkipRunner -SkipHaruNeko
 
       - name: Smoke test bundle (Windows)
         if: runner.os == 'Windows'
@@ -81,7 +107,9 @@ jobs:
           mkdir -p "dist/${BUNDLE}"
           cp target/release/dmanga "dist/${BUNDLE}/dmanga"
           chmod +x "dist/${BUNDLE}/dmanga"
-          cp engines/keiyoushi/build/libs/dmanga-runner.jar "dist/${BUNDLE}/dmanga-runner.jar"
+          cp engines/keiyoushi/build/libs/keiyoushi-engine.jar "dist/${BUNDLE}/keiyoushi-engine.jar"
+          cp engines/haruneko/dist/haruneko-engine.js "dist/${BUNDLE}/haruneko-engine.js"
+          cp engines/haruneko/dist/haruneko-catalog.json "dist/${BUNDLE}/haruneko-catalog.json"
           jlink \
             --add-modules java.base,java.desktop,java.logging,java.naming,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.unsupported \
             --strip-debug --no-man-pages --no-header-files --compress=2 \

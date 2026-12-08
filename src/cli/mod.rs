@@ -124,7 +124,7 @@ Examples:
     propagate_version = false,
 )]
 pub struct Cli {
-    /// Override path to dmanga-runner.jar
+    /// Override path to keiyoushi-engine.jar
     #[arg(
         long,
         global = true,

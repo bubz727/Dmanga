@@ -2,8 +2,8 @@
 
 Interactive TUI and CLI manga hub, reader, and downloader written in **Rust**, supporting dual extension backends:
 
-- **Keiyoushi** (`.jar` extensions, `extensionLib 1.6`) executed through an isolated **Kotlin/JVM** sidecar (`keiyoushi-engine.jar`) over NDJSON JSON-RPC 2.0.
-- **HaruNeko** (780+ website connectors) executed as a headless JS bundle (`haruneko-engine.js`) inside a hidden Chromium CDP tab with native Canvas descrambling.
+- **Keiyoushi**
+- **HaruNeko**
 
 ## Installation (Prebuilt Bundle with Mini-JRE)
 
@@ -105,8 +105,8 @@ dmanga uninstall
 
 ## Acknowledgments
 
-Special thanks to the open-source manga extension ecosystems powering Dmanga:
+Special thanks to the open-source manga extension:
 
-- [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source) — Open-source Keiyoushi extension implementations and `extensionLib` ecosystem
-- [manga-download/haruneko](https://github.com/manga-download/haruneko) — Open-source HaruNeko website connectors and image descramblers
+- [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source)
+- [manga-download/haruneko](https://github.com/manga-download/haruneko)
 
